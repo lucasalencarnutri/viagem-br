@@ -31,6 +31,17 @@ o bilhete único. No lugar de --cash entram os três preços em dinheiro (--ida-
 acha a compra mais barata e desconta o sentido que continua em dinheiro. Com --equilibrio e
 sem --sentido, devolve os três limites de uma vez.
 
+Com --banco, pra quem tem os pontos no banco (Livelo, Esfera...): diz quantos pontos transferir
+pra cobrir as milhas da emissão, pela proporção que você informar (--proporcao 3 = 3 pontos por
+milha; o base_ratio do seats.aero, que vem ao contrário e abaixo de 1, também serve), e se cabe
+no --saldo. Com --cash e --taxas, diz quanto cada 1.000 pontos do banco rendem na emissão,
+contra o que eles custam pra repor. Aí --milhas é o total do grupo, como --cash e --taxas.
+Emissão que pede menos que o mínimo de transferência gasta o mínimo: ele sai da tabela de
+references/fatos-programas.md, e --minimo troca pelo que o app do banco mostrar.
+Milheiro bom na régua do programa pode ser troca ruim pra quem paga 3 pontos por milha. Com
+--equilibrio, --banco troca a régua do programa pelo custo do ponto do banco. Programa igual ao
+banco é passagem da loja dele, sem transferência.
+
 Com --gravar, guarda um valor seu: `regua` é o máximo que você aceita pagar por 1.000
 milhas; `preco` é o que você costuma pagar.
 
@@ -51,11 +62,16 @@ Exemplos:
   milheiro.py --equilibrio --cash 8529 --taxas desconhecida --programa azul --pax 2
   milheiro.py --ida-e-volta 11699 --so-ida 7595 --so-volta 5781 --sentido ida --milhas 390000 --taxas 576 --programa azul
   milheiro.py --equilibrio --ida-e-volta 11699 --so-ida 7595 --so-volta 5781 --taxas desconhecida --programa azul --pax 2
+  milheiro.py --banco Livelo --proporcao 3 --milhas 18000 --programa qatar --saldo 60000
+  milheiro.py --banco Esfera --proporcao 0.5 --milhas 20000 --programa iberia --cash 2300 --taxas 310
+  milheiro.py --banco Livelo --proporcao 1 --milhas 6000 --programa smiles --saldo 8000 --minimo 1000
+  milheiro.py --equilibrio --banco Livelo --proporcao 1 --saldo 60000 --cash 1846 --taxas desconhecida --programa latam --pax 2
 """
 import argparse
 import json
 import math
 import re
+import unicodedata
 import urllib.error
 import urllib.request
 from collections import namedtuple
@@ -64,6 +80,7 @@ from functools import partial
 from pathlib import Path
 
 ARQUIVO_REGUA = Path(__file__).resolve().parent.parent / "references" / "regua-milheiro.md"
+ARQUIVO_FATOS = ARQUIVO_REGUA.with_name("fatos-programas.md")  # a tabela de mínimos por transferência
 # A régua da pessoa mora fora da pasta da skill: atualizar a skill não mexe nela.
 PASTA_DO_USUARIO = Path.home() / ".viagem-br"
 ARQUIVO_USUARIO = PASTA_DO_USUARIO / "regua-milheiro.md"
@@ -76,12 +93,15 @@ _ROTULO_DA_DATA = "Última atualização da régua (DD/MM/AAAA):"
 _DATA_RE = re.compile(r"^" + re.escape(_ROTULO_DA_DATA) + r"[ \t]*(\S*)", re.MULTILINE)
 _MEDIA_RE = re.compile(r"\(\s*m[eé]dia\s*\)", re.IGNORECASE)
 AVISO_MEDIA = ("[MÉDIA DE REFERÊNCIA: não é o seu custo; grave o seu valor com "
-               "--gravar regua <programa> <valor>.]")
+               "--gravar {} <valor>.]")
 TABELAS = {"regua": "valor máximo da sua régua", "preco": "seu preço de referência"}
 TAXA_DESCONHECIDA = "desconhecida"
 SENTIDOS = ("ida", "volta", "os-dois")
 ROTULOS_DO_SENTIDO = {"ida": "só a ida em pontos", "volta": "só a volta em pontos",
                       "os-dois": "ida e volta em pontos"}
+MINIMO_DO_APP = "Se o app mostrar mínimo menor (clube ou parte em dinheiro), refaça com --minimo."
+MINIMO_NAO_CONFERIDO = ("[MÍNIMO NÃO CONFERIDO: a tabela de references/fatos-programas.md não traz mínimo de {} pra {}. "
+                        "Veja no app do banco se essa transferência existe e refaça com --minimo.]")
 AVISO_TAXA = ("[TAXA DESCONHECIDA: calculado com taxa zero, então o milheiro real é menor que esse. "
               "Confira a taxa no checkout do programa.]")
 AVISO_TAXA_EQUILIBRIO = ("[TAXA DESCONHECIDA: calculado com taxa zero, então o limite real é menor que esse. "
@@ -129,6 +149,10 @@ O que você costuma pagar por 1.000 milhas. Serve só pra estimar quanto a emiss
 # datas: chave → date dos valores que a pessoa gravou (vale no lugar de atualizada_em)
 Regua = namedtuple("Regua", "valores atualizada_em medias datas", defaults=(frozenset(), None))
 
+# Custo de 1.000 milhas ou pontos na comparação: R$, de onde veio, os avisos que vão junto e em que
+# unidade sai o limite. `minimo`: milhas que a menor transferência do banco dá
+Custo = namedtuple("Custo", "valor origem avisos unidade minimo", defaults=("pontos", 0))
+
 # nomes de exibição → chave da régua (mapa explícito, sem adivinhação:
 # normalizar "LATAM Pass"→latam regra por regra criaria falsos positivos)
 NOMES_DE_EXIBICAO = {
@@ -141,6 +165,7 @@ NOMES_DE_EXIBICAO = {
     "iberia": "avios",
     "british": "avios",
     "qatar": "avios",
+    "finnair": "avios",
     "tap": "miles_go",
     "aa": "american",
     "aadvantage": "american",
@@ -183,16 +208,44 @@ def numero_br(txt: str, eco_milhar: bool = False) -> float:
     else:
         numero = limpo
     try:
-        return float(numero)
+        valor = float(numero)
     except ValueError:
+        valor = math.nan
+    if not math.isfinite(valor):
         raise argparse.ArgumentTypeError(
             f"não entendi o valor (use R$ 1.234,56 ou 1234.56): {txt!r}")
+    return valor
+
+
+def _sem_acento(txt: str) -> str:
+    return "".join(c for c in unicodedata.normalize("NFKD", txt) if not unicodedata.combining(c))
 
 
 def chave_programa(programa: str) -> str:
-    """"AZUL"/" Smiles " → chave em minúsculas; "LATAM Pass" etc. pelo mapa."""
-    nome = programa.strip().casefold()
+    """"AZUL"/" Smiles " → chave em minúsculas e sem acento; "LATAM Pass" etc. pelo mapa."""
+    nome = _sem_acento(programa).strip().casefold()
     return NOMES_DE_EXIBICAO.get(nome, nome)
+
+
+def proporcao_br(txt: str) -> float:
+    """Pontos do banco por 1 milha do programa.
+
+    "3" e "3,5" são o que o app do banco mostra (3 pontos viram 1 milha). Valor abaixo de 1 é o
+    `base_ratio` do seats.aero, que diz quantas milhas cada ponto vira: 0,3333 → 3."""
+    try:
+        valor = float(txt.strip().replace(",", "."))
+    except ValueError:
+        valor = 0.0
+    if not 0.01 <= valor <= 100:
+        raise argparse.ArgumentTypeError(
+            f"não entendi a proporção {txt!r}: use os pontos do banco por milha (3 ou 3,5) "
+            "ou o base_ratio do seats.aero (0.3333)")
+    return valor if valor >= 1 else round(1 / valor, 2)
+
+
+def bonus_br(txt: str) -> float:
+    """Bônus em percentual, com ou sem o sinal: 30 ou 30%."""
+    return numero_br(txt.strip().rstrip("% "))
 
 
 def _data_br(txt: str):
@@ -397,7 +450,7 @@ def gravar(tabela: str, programa: str, valor: float, hoje=None) -> str:
     ARQUIVO_USUARIO.parent.mkdir(parents=True, exist_ok=True)
     ARQUIVO_USUARIO.write_text(novo, encoding="utf-8")
 
-    confirmacao = (f"Gravado em {ARQUIVO_USUARIO}: {nome}, R$ {reais_br(valor)} por 1.000 milhas "
+    confirmacao = (f"Gravado em {ARQUIVO_USUARIO}: {nome}, R$ {reais_br(valor)} por 1.000 milhas ou pontos "
                    f"({TABELAS[tabela]}). Atualizar a skill não mexe nesse arquivo.")
     pacote = _texto(ARQUIVO_REGUA, avisar=False)
     conhecidos = {chave_programa(p) for t in TABELAS for p, _ in _linhas_da_tabela(pacote, t)}
@@ -445,7 +498,7 @@ def comparar(milheiro_calc: float, programa: str, regua: Regua = None, hoje=None
     pos = "igual" if dif == 0 else ("abaixo" if dif < 0 else "acima")
     if chave in regua.medias:
         ref = ("igual à" if dif == 0 else f"{pos} da") + " média de referência"
-        aviso = " " + AVISO_MEDIA
+        aviso = " " + AVISO_MEDIA.format("regua <programa>")
     else:
         ref = ("igual ao" if dif == 0 else f"{pos} do") + " valor da sua régua"
         aviso = ""
@@ -467,14 +520,36 @@ def _milhar_br(n: int) -> str:
     return reais_br(n).split(",")[0]
 
 
+def _custo_do_programa(programa: str, regua: Regua = None, hoje=None, gravar_como: str = "regua <programa>"):
+    """O custo pela régua do programa que emite, ou None sem valor da pessoa nem média."""
+    regua = ler_regua() if regua is None else regua
+    chave = chave_programa(programa)
+    if chave not in regua.valores:
+        return None
+    if chave in regua.medias:
+        origem, avisos = "da média de referência", " " + AVISO_MEDIA.format(gravar_como)
+    else:
+        origem, avisos = "do valor da sua régua", ""
+    return Custo(regua.valores[chave], origem, avisos + _aviso_validade(regua, chave, hoje))
+
+
+def _abaixo_do_minimo(pontos: int, custo: Custo) -> str:
+    """Limite que não passa do que a menor transferência dá: a diferença fica parada no programa."""
+    if not custo.minimo or pontos > custo.minimo:
+        return ""
+    return (f" (não chega às {_milhar_br(custo.minimo)} do mínimo de transferência: só compensa pra quem já tem "
+            "uso pras que sobrarem)")
+
+
 def equilibrio(preco_cash: float, taxas: float, programa: str, regua: Regua = None, hoje=None,
-               pax: int = 1) -> str:
+               pax: int = 1, custo: Custo = None) -> str:
     """Pra emissão sem número (preço escondido, rota não monitorada, programa fora do seats.aero):
     o que a pessoa compara com a quantidade de pontos que o site do programa pedir.
 
     `taxas` None = taxa desconhecida: a conta sai com zero, e o texto avisa que o limite real é menor.
     `pax` acima de 1: preço e taxas são do grupo, e o limite sai por pessoa e no total, porque o
-    Google devolve o total do grupo e o site do programa pode mostrar os pontos de cada passageiro."""
+    Google devolve o total do grupo e o site do programa pode mostrar os pontos de cada passageiro.
+    `custo`: o de quem transfere do banco, no lugar da régua do programa."""
     if pax < 1:
         raise ValueError("--pax precisa ser 1 ou mais")
     nome = programa.strip()
@@ -483,30 +558,28 @@ def equilibrio(preco_cash: float, taxas: float, programa: str, regua: Regua = No
     if preco_cash - taxas <= 0:
         return (f"{nome}: as taxas (R$ {reais_br(taxas)}) igualam ou passam o preço em dinheiro "
                 f"(R$ {reais_br(preco_cash)}). Pagar em dinheiro, com qualquer quantidade de pontos.")
-    regua = ler_regua() if regua is None else regua
-    chave = chave_programa(programa)
-    if chave not in regua.valores:
+    custo = custo or _custo_do_programa(programa, regua, hoje)
+    if custo is None:
         return (f"{nome}: {FALTA_REGUA} Sem esse valor não dá pra dizer até quantos pontos a emissão "
                 f"compensa. Pergunte o valor e grave com --gravar regua \"{nome}\" <valor>.")
-    valor = regua.valores[chave]
-    total = _milhar_br(pontos_de_equilibrio(preco_cash, taxas, valor))
+    valor, ref, aviso = custo.valor, custo.origem, custo.avisos
+    pontos = pontos_de_equilibrio(preco_cash, taxas, valor)
+    total = _milhar_br(pontos)
     if pax > 1:
         cada = _milhar_br(pontos_de_equilibrio(preco_cash, taxas, valor, pax))
-        limite, corte = f"menos de {cada} pontos por pessoa ({total} no total)", f"{cada} por pessoa"
+        limite, corte = f"menos de {cada} {custo.unidade} por pessoa ({total} no total)", f"{cada} por pessoa"
         base = f" (valores dos {pax} passageiros juntos)"
     else:
-        limite, corte, base = f"menos de {total} pontos", total, ""
-    if chave in regua.medias:
-        ref, aviso = "da média de referência", " " + AVISO_MEDIA
-    else:
-        ref, aviso = "do valor da sua régua", ""
+        limite, corte, base = f"menos de {total} {custo.unidade}", total, ""
+    ressalva = _abaixo_do_minimo(pontos, custo)
+    if ressalva and MINIMO_DO_APP not in aviso:
+        aviso += " " + MINIMO_DO_APP
     das_taxas = ", sem contar as taxas" if sem_taxa else f" e R$ {reais_br(taxas)} de taxas"
     if sem_taxa:
         aviso += " " + AVISO_TAXA_EQUILIBRIO
-    return (f"{nome}: a emissão passa {ref} (R$ {reais_br(valor)}) se pedir {limite}, "
+    return (f"{nome}: a emissão passa {ref} (R$ {reais_br(valor)}) se pedir {limite}{ressalva}, "
             f"pra um preço em dinheiro de R$ {reais_br(preco_cash)}{das_taxas}{base}. "
-            f"Com {corte} ou mais, o padrão é pagar em dinheiro."
-            f"{aviso}{_aviso_validade(regua, chave, hoje)}")
+            f"Com {corte} ou mais, o padrão é pagar em dinheiro.{aviso}")
 
 
 def dinheiro_evitado(ida_e_volta: float, so_ida: float, so_volta: float, sentido: str) -> float:
@@ -562,33 +635,29 @@ def _nota_da_viagem(ida_e_volta: float, so_ida: float, so_volta: float, sentido:
 
 def equilibrio_ida_e_volta(ida_e_volta: float, so_ida: float, so_volta: float, programa: str,
                            regua: Regua = None, hoje=None, pax: int = 1, sentido: str = None,
-                           taxas: float = None) -> str:
+                           taxas: float = None, custo: Custo = None) -> str:
     """Ponto de equilíbrio da viagem de ida e volta: até quantos pontos cada construção em milhas
     ainda ganha da compra em dinheiro mais barata.
 
     Sem `sentido`, devolve os três limites (só a ida, só a volta, os dois juntos).
-    `taxas` só entra com um `sentido`; None = desconhecida, e o texto avisa que o limite real é menor."""
+    `taxas` só entra com um `sentido`; None = desconhecida, e o texto avisa que o limite real é menor.
+    `custo`: o de quem transfere do banco, no lugar da régua do programa."""
     if pax < 1:
         raise ValueError("--pax precisa ser 1 ou mais")
     if sentido is None and taxas is not None:
         raise ValueError("sem --sentido o equilíbrio devolve os três limites e não sabe de qual sentido é a "
                          "taxa: passe --taxas desconhecida, ou rode um sentido por vez com a taxa dele")
     nome = programa.strip()
-    regua = ler_regua() if regua is None else regua
-    chave = chave_programa(programa)
-    if chave not in regua.valores:
+    custo = custo or _custo_do_programa(programa, regua, hoje)
+    if custo is None:
         return (f"{nome}: {FALTA_REGUA} Sem esse valor não dá pra dizer até quantos pontos a emissão "
                 f"compensa. Pergunte o valor e grave com --gravar regua \"{nome}\" <valor>.")
-    valor = regua.valores[chave]
-    if chave in regua.medias:
-        ref, aviso = "da média de referência", " " + AVISO_MEDIA
-    else:
-        ref, aviso = "do valor da sua régua", ""
+    valor, ref, aviso = custo.valor, custo.origem, custo.avisos
     sem_taxa = taxas is None
     desconto = 0.0 if sem_taxa else taxas
     linhas = []
     for s in (SENTIDOS if sentido is None else (sentido,)):
-        rotulo = ROTULOS_DO_SENTIDO[s]
+        rotulo = ROTULOS_DO_SENTIDO[s].replace("pontos", custo.unidade)
         evitado = dinheiro_evitado(ida_e_volta, so_ida, so_volta, s)
         if evitado <= 0:
             linhas.append(f"- {rotulo}: {_nunca_compensa(s, ida_e_volta, so_ida, so_volta)}")
@@ -597,10 +666,15 @@ def equilibrio_ida_e_volta(ida_e_volta: float, so_ida: float, so_volta: float, p
             linhas.append(f"- {rotulo}: as taxas (R$ {reais_br(desconto)}) igualam ou passam o que a emissão "
                           f"evita (R$ {reais_br(evitado)}): pagar em dinheiro")
             continue
-        quanto = f"{_milhar_br(pontos_de_equilibrio(evitado, desconto, valor))} pontos"
+        pontos = pontos_de_equilibrio(evitado, desconto, valor)
+        quanto = f"{_milhar_br(pontos)} {custo.unidade}"
         if pax > 1:
             cada = _milhar_br(pontos_de_equilibrio(evitado, desconto, valor, pax))
-            quanto = f"{cada} pontos por pessoa ({quanto.split()[0]} no total)"
+            quanto = f"{cada} {custo.unidade} por pessoa ({_milhar_br(pontos)} no total)"
+        ressalva = _abaixo_do_minimo(pontos, custo)
+        if ressalva and MINIMO_DO_APP not in aviso:
+            aviso += " " + MINIMO_DO_APP
+        quanto += ressalva
         if s == "os-dois":
             linhas.append(f"- {rotulo}: a soma dos dois sentidos menor que {quanto}")
         else:
@@ -615,8 +689,214 @@ def equilibrio_ida_e_volta(ida_e_volta: float, so_ida: float, so_volta: float, p
     return (f"{nome}, ida e volta: a compra em dinheiro mais barata "
             f"{_compra_mais_barata(ida_e_volta, so_ida, so_volta)}. "
             f"A emissão passa {ref} (R$ {reais_br(valor)}) se pedir:\n" + "\n".join(linhas)
-            + f"\nNesses números ou acima, o padrão é pagar em dinheiro. Conta feita {das_taxas}."
-            f"{aviso}{_aviso_validade(regua, chave, hoje)}")
+            + f"\nNesses números ou acima, o padrão é pagar em dinheiro. Conta feita {das_taxas}.{aviso}")
+
+
+def pontos_do_banco(milhas: float, proporcao: float, bonus: float = 0) -> int:
+    """Pontos do banco que viram essas milhas, arredondados pra cima.
+
+    `proporcao`: pontos por milha. `bonus`: percentual da campanha que a pessoa viu no app."""
+    return math.ceil(round(milhas * proporcao / (1 + bonus / 100), 6))
+
+
+def _proporcao_em_texto(proporcao: float, bonus: float = 0) -> str:
+    texto = f"{proporcao:g} por milha" + (f", com bônus de {bonus:g}%" if bonus else "")
+    return texto.replace(".", ",")
+
+
+def _custo_do_ponto(banco: str, hoje=None):
+    """O custo de 1.000 pontos do banco, ou None sem valor em lugar nenhum.
+
+    A régua que a pessoa gravou pro banco vence; sem ela, o preço de referência (o dela, se gravou;
+    senão a média do pacote): é o que custa repor os pontos."""
+    chave = chave_programa(banco)
+    regua = ler_regua()
+    if chave in regua.valores and chave not in regua.medias:
+        return _custo_do_programa(banco, regua, hoje)
+    precos, medias = _precos()
+    if chave not in precos:
+        return None
+    if chave not in medias:
+        return Custo(precos[chave], "do seu preço de referência", "")
+    return _custo_do_programa(banco, Regua({chave: precos[chave]}, regua.atualizada_em, frozenset({chave})), hoje,
+                              f'preco "{banco}"')
+
+
+def _falta_o_custo(banco: str) -> str:
+    return (f"{FALTA_PRECO} Pergunte quanto a pessoa costuma pagar por 1.000 pontos {banco} e grave com "
+            f"--gravar preco \"{banco}\" <valor>.")
+
+
+def _letras(nome: str) -> str:
+    """"TAP Miles&Go" → "tapmilesgo"."""
+    return re.sub(r"[^a-z0-9]", "", _sem_acento(nome).casefold())
+
+
+def minimo_da_tabela(banco: str, programa: str):
+    """O mínimo de pontos por transferência na tabela de references/fatos-programas.md, ou None fora dela.
+
+    O nome não passa pela chave da régua, onde Qatar e Iberia são os mesmos Avios: o mínimo é por
+    programa. `latam` e `LATAM Pass`, `copa` e `Copa ConnectMiles` casam pela ponta do nome."""
+    bloco = _bloco(_texto(ARQUIVO_FATOS, avisar=False), "transferencia")
+    linhas = [[c.strip() for c in linha.strip().strip("|").split("|")]
+              for linha in (bloco.group(1) if bloco else "").strip().splitlines()]
+    bancos = [_letras(c) for c in linhas[0]][1:] if linhas else []
+    procurado = _letras(programa)
+    if not procurado or _letras(banco) not in bancos:
+        return None
+    for nome, *celulas in ((_letras(linha[0]), *linha[1:]) for linha in linhas[1:]):
+        if nome and (nome.startswith(procurado) or nome.endswith(procurado) or procurado.startswith(nome)):
+            minimo = re.search(r"\((\d[\d.]*)\)", celulas[bancos.index(_letras(banco))])
+            return int(minimo.group(1).replace(".", "")) if minimo else None
+    return None
+
+
+def _sem_transferencia(banco: str, programa: str) -> bool:
+    """A passagem sai da loja do próprio banco (o programa `livelo` do seats.aero)?"""
+    return chave_programa(banco) == chave_programa(programa)
+
+
+def transferencia(banco: str, programa: str, milhas: float, proporcao: float, saldo: float = None,
+                  bonus: float = 0, evitado: float = None, taxas: float = None, minimo: float = 0,
+                  hoje=None) -> str:
+    """Quantos pontos do banco a emissão pede, se cabem no saldo e se valem o dinheiro que ela evita.
+
+    Pra quem tem os pontos no banco, é esta conta que decide: a régua do programa não sabe quantos
+    pontos do banco cada milha custou. `milhas`, `evitado` e `taxas` são do grupo inteiro.
+    `evitado` None: só a quantidade. `taxas` None: desconhecida, e o texto diz até que taxa compensa.
+    `minimo`: emissão que pede menos que ele gasta o mínimo, e a conta é do que sai do banco. None: não
+    conferido, e o texto diz."""
+    banco, programa = banco.strip(), programa.strip()
+    direto = _sem_transferencia(banco, programa)
+    pedem = pontos_do_banco(milhas, proporcao, bonus)
+    pontos, sobram = pedem, 0
+    if direto:
+        linha = f"{banco}, direto na loja do banco: {_milhar_br(pontos)} pontos, sem transferência."
+    else:
+        linha = (f"{banco} → {programa}: {_milhar_br(milhas)} milhas pedem {_milhar_br(pedem)} pontos "
+                 f"({_proporcao_em_texto(proporcao, bonus)})")
+        if pedem < (minimo or 0):
+            pontos = math.ceil(minimo)
+            sobram = math.floor(round(pontos * (1 + bonus / 100) / proporcao - milhas, 6))
+            linha += (f", abaixo do mínimo de {_milhar_br(minimo)} por transferência: saem {_milhar_br(pontos)} "
+                      f"pontos e sobram {_milhar_br(sobram)} milhas no programa. {MINIMO_DO_APP}")
+        else:
+            linha += "."
+    cabe = saldo is None or saldo >= pontos
+    if saldo is not None:
+        sobra = saldo - pontos
+        linha += (f" Cabe no saldo de {_milhar_br(saldo)} e sobram {_milhar_br(sobra)}." if cabe
+                  else f" Não cabe no saldo de {_milhar_br(saldo)}: faltam {_milhar_br(-sobra)}.")
+    if minimo is None:
+        linha += " " + MINIMO_NAO_CONFERIDO.format(banco, programa)
+    linhas, vale = [linha], cabe
+    if evitado is not None:
+        vale, conta = _rende(banco, pontos, evitado, taxas, "usar os pontos" if direto else "transferir",
+                             pedem, sobram, cabe, hoje)
+        linhas.append(conta)
+    if vale and not direto:
+        linhas.append("Antes de transferir, confira no app do banco a proporção, o mínimo e o prazo: "
+                      "ponto transferido não volta pro banco.")
+    return "\n".join(linhas)
+
+
+def _rende(banco: str, pontos: int, evitado: float, taxas, acao: str, pedem: int, sobram: int, cabe: bool,
+           hoje=None):
+    """(vale usar os pontos?, a conta em texto): quanto cada 1.000 pontos do banco rendem na emissão,
+    contra o que eles custam pra repor. Sem referência de custo, a decisão fica com a pessoa.
+
+    `pontos` é o que sai do banco. Quando o mínimo obriga a transferir mais do que a emissão pede
+    (`pedem`), as milhas que `sobram` só valem pra quem já tem uso pra elas. `cabe`: o saldo cobre?"""
+    sem_taxa = taxas is None
+    if evitado - (taxas or 0) <= 0:
+        return False, (f"As taxas (R$ {reais_br(taxas or 0)}) igualam ou passam o dinheiro que a emissão evita "
+                       f"(R$ {reais_br(evitado)}): pagar em dinheiro e guardar os pontos.")
+    rende = milheiro(evitado, taxas or 0, pontos)
+    texto = f"A emissão evita R$ {reais_br(evitado)}"
+    texto += (f". Sem contar as taxas, cada 1.000 pontos {banco} rendem até" if sem_taxa
+              else f" e cobra R$ {reais_br(taxas)} de taxas: cada 1.000 pontos {banco} rendem")
+    texto += f" R$ {reais_br(rende)}"
+    custo = _custo_do_ponto(banco, hoje)
+    if custo is None:
+        return cabe, f"{texto}. {_falta_o_custo(banco)}"
+    dif = round(rende - custo.valor, 2)
+    pos = "acima" if dif > 0 else "abaixo" if dif < 0 else "em cima"
+    texto += f", {pos} {custo.origem} (R$ {reais_br(custo.valor)}): "
+    if dif <= 0:
+        texto += "o padrão é pagar em dinheiro e guardar os pontos."
+        sem_sobra = milheiro(evitado, taxas or 0, pedem)
+        if sobram and round(sem_sobra - custo.valor, 2) > 0:
+            texto += (f" Só muda se você já tiver uso pras {_milhar_br(sobram)} milhas que sobram: sem contar os "
+                      f"pontos delas, cada 1.000 rendem{' até' if sem_taxa else ''} R$ {reais_br(sem_sobra)}.")
+        return False, texto + custo.avisos
+    limite = evitado - pontos / 1000 * custo.valor
+    if not cabe:
+        com_taxa = f" com taxas abaixo de R$ {reais_br(limite)}" if sem_taxa else ""
+        return False, f"{texto}{acao} compensaria{com_taxa}, mas o saldo não chega.{custo.avisos}"
+    if not sem_taxa:
+        return True, f"{texto}{acao} compensa.{custo.avisos}"
+    return True, (f"{texto}{acao} compensa se as taxas ficarem abaixo de R$ {reais_br(limite)}. "
+                  f"Confira a taxa no checkout do programa.{custo.avisos}")
+
+
+def custo_pelo_banco(banco: str, programa: str, proporcao: float, bonus: float = 0, saldo: float = None,
+                     pax: int = 1, minimo: float = 0, hoje=None):
+    """O custo de 1.000 milhas do programa pra quem transfere do banco, com a conta e o alcance do
+    saldo nos avisos; None sem o custo do ponto. É o que o equilíbrio usa no lugar da régua do programa.
+
+    O limite sai em milhas do programa: "pontos", ao lado do saldo, se leria como ponto do banco.
+    `minimo` None: não conferido, e o texto diz."""
+    banco = banco.strip()
+    ponto = _custo_do_ponto(banco, hoje)
+    if ponto is None:
+        return None
+    direto = _sem_transferencia(banco, programa)
+    valor = ponto.valor * proporcao / (1 + bonus / 100)
+
+    def viram(pontos: float, pessoas: int = 1) -> str:
+        return _milhar_br(math.floor(round(pontos / proporcao * (1 + bonus / 100) / pessoas, 6)))
+
+    nota = f" [PONTOS DO BANCO: 1.000 pontos {banco} custam R$ {reais_br(ponto.valor)} ({ponto.origem[3:]})"
+    nota += ".]" if direto else (f"; a {_proporcao_em_texto(proporcao, bonus)}, 1.000 milhas saem por "
+                                 f"R$ {reais_br(valor)}.]")
+    if minimo is None:
+        nota += " " + MINIMO_NAO_CONFERIDO.format(banco, programa.strip())
+        minimo = 0
+    if saldo is not None and saldo < minimo:
+        nota += (f" O saldo de {_milhar_br(saldo)} pontos {banco} não chega ao mínimo de {_milhar_br(minimo)} por "
+                 f"transferência. {MINIMO_DO_APP}")
+    elif saldo is not None:
+        milhas = "" if direto else " milhas"
+        nota += (f" O saldo de {_milhar_br(saldo)} pontos {banco} cobre até "
+                 + (f"{viram(saldo, pax)}{milhas} por pessoa ({viram(saldo)} no total)." if pax > 1
+                    else f"{viram(saldo)}{milhas}."))
+    origem = f"do custo de quem usa pontos {banco}"
+    if direto:
+        return Custo(valor, origem, nota + ponto.avisos)
+    return Custo(valor, origem, nota + ponto.avisos, "milhas",
+                 math.floor(round(minimo / proporcao * (1 + bonus / 100), 6)))
+
+
+def _do_banco(p: argparse.ArgumentParser, a: argparse.Namespace, viagem) -> str:
+    """A saída do modo --banco. `viagem`: os três preços do ida e volta, ou None."""
+    if bool(a.cash is not None or viagem) != (a.taxas is not None):
+        p.error("pra saber se os pontos valem o dinheiro, o preço em dinheiro e --taxas andam juntos; "
+                "pra saber só quantos transferir, tire os dois")
+    evitado, nota = a.cash, ""
+    if viagem:
+        if a.sentido is None:
+            p.error("em ida e volta diga o que a emissão cobre: --sentido ida, volta ou os-dois")
+        evitado = dinheiro_evitado(*viagem, a.sentido)
+        if evitado <= 0:
+            return f"Emitir só a {a.sentido} {_nunca_compensa(a.sentido, *viagem)}. Pagar em dinheiro."
+        nota = "\n" + _nota_da_viagem(*viagem, a.sentido)
+    return transferencia(a.banco, a.programa, a.milhas, a.proporcao, a.saldo, a.bonus or 0, evitado,
+                         None if a.taxas == TAXA_DESCONHECIDA else a.taxas, a.minimo) + nota
+
+
+def _imprimir(resultado: str) -> None:
+    """Os ecos da leitura saem antes do resultado, e só existem depois da conta feita."""
+    print("\n".join([*dict.fromkeys(ECOS), resultado]))
 
 
 def main() -> None:
@@ -654,6 +934,18 @@ def main() -> None:
     p.add_argument("--sentido", choices=SENTIDOS,
                    help="viagem de ida e volta: o que a emissão cobre. Em os-dois, milhas e taxas "
                         "são a soma dos dois sentidos")
+    p.add_argument("--banco",
+                   help="banco onde estão os pontos (Livelo, Esfera...): diz quantos transferir pra cobrir "
+                        "--milhas (pede --proporcao; com --cash e --taxas, diz também se valem o dinheiro)")
+    p.add_argument("--proporcao", type=proporcao_br, metavar="N",
+                   help="só com --banco: pontos do banco por milha (3 ou 3,5), ou o base_ratio do seats.aero (0.3333)")
+    p.add_argument("--saldo", type=numero_br, metavar="PONTOS",
+                   help="só com --banco: pontos que a pessoa tem no banco (60.000 → 60000)")
+    p.add_argument("--bonus", type=bonus_br, metavar="PERCENTUAL",
+                   help="só com --banco: bônus de transferência em percentual, quando a pessoa disser que ele está ativo")
+    p.add_argument("--minimo", type=numero_br, metavar="PONTOS",
+                   help="só com --banco: mínimo de pontos por transferência que o app do banco mostra. Sem ele, vale "
+                        "o da tabela de references/fatos-programas.md")
     p.add_argument("--cambio", metavar="MOEDA",
                    help="última cotação PTAX do Banco Central da moeda (USD, EUR, CAD...)")
     a = p.parse_args()
@@ -675,6 +967,25 @@ def main() -> None:
             p.error("--ida-e-volta, --so-ida e --so-volta só valem no cálculo do milheiro e no --equilibrio")
     elif a.sentido:
         p.error("--sentido pede --ida-e-volta, --so-ida e --so-volta")
+    if a.banco is None:
+        soltos = [nome for nome, valor in (("--proporcao", a.proporcao), ("--saldo", a.saldo), ("--bonus", a.bonus),
+                                           ("--minimo", a.minimo)) if valor is not None]
+        if soltos:
+            p.error(f"{', '.join(soltos)}: só com --banco")
+    elif a.estimar or a.gravar or a.cambio:
+        p.error("--banco não combina com --estimar, --gravar nem --cambio")
+    else:
+        if a.programa and _sem_transferencia(a.banco, a.programa):
+            if a.bonus or a.minimo or a.proporcao not in (None, 1.0):
+                p.error("passagem da loja do próprio banco é paga em pontos dele, sem transferência: tire "
+                        "--proporcao, --bonus e --minimo")
+            a.proporcao, a.minimo = 1.0, 0
+        if a.proporcao is None or a.programa is None:
+            p.error("--banco pede --proporcao e --programa")
+        if a.minimo is None:
+            a.minimo = minimo_da_tabela(a.banco, a.programa)
+        if not a.equilibrio and not a.milhas:
+            p.error("--banco pede --milhas (maior que zero), ou --equilibrio pra saber até quantas compensam")
     if a.cambio:
         try:
             print(cambio(a.cambio))
@@ -696,20 +1007,28 @@ def main() -> None:
                     "(em ida e volta, os três preços da viagem no lugar de --cash)")
         taxas = None if a.taxas == TAXA_DESCONHECIDA else a.taxas
         pax = 1 if a.pax is None else a.pax
+        custo = None
+        if a.banco is not None:
+            custo = custo_pelo_banco(a.banco, a.programa, a.proporcao, a.bonus or 0, a.saldo, max(pax, 1), a.minimo)
+            if custo is None:
+                _imprimir(f"{a.programa.strip()}: {_falta_o_custo(a.banco.strip())}")
+                return
         try:
             if tem_viagem:
-                resultado = equilibrio_ida_e_volta(*viagem, a.programa, pax=pax, sentido=a.sentido, taxas=taxas)
+                resultado = equilibrio_ida_e_volta(*viagem, a.programa, pax=pax, sentido=a.sentido, taxas=taxas,
+                                                   custo=custo)
             else:
-                resultado = equilibrio(a.cash, taxas, a.programa, pax=pax)
+                resultado = equilibrio(a.cash, taxas, a.programa, pax=pax, custo=custo)
         except ValueError as erro:
             p.error(str(erro))
-        for eco in ECOS:
-            print(eco)
-        print(resultado)
+        _imprimir(resultado)
         return
     if a.milhas is None or a.programa is None:
         p.error("--milhas e --programa são obrigatórios (ou use --gravar, --equilibrio ou --cambio)")
     desconhecida = a.taxas == TAXA_DESCONHECIDA
+    if a.banco is not None:
+        _imprimir(_do_banco(p, a, viagem if tem_viagem else None))
+        return
     if a.estimar:
         resultado = estimar(a.milhas, a.programa, None if desconhecida else a.taxas)
     else:
@@ -733,9 +1052,7 @@ def main() -> None:
             resultado = comparar(milheiro(a.cash, taxas, a.milhas), a.programa)
         if desconhecida:
             resultado += " " + AVISO_TAXA
-    for eco in ECOS:
-        print(eco)
-    print(resultado)
+    _imprimir(resultado)
 
 
 if __name__ == "__main__":

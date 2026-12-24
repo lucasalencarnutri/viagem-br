@@ -129,14 +129,20 @@ class _Sessao:
         self._enviar({"jsonrpc": "2.0", "method": metodo})
 
     def fechar(self):
-        try:
-            self.proc.stdin.close()
-        except OSError:
-            pass
+        for pipe in (self.proc.stdin, self.proc.stdout, self.proc.stderr):
+            try:
+                if pipe:
+                    pipe.close()
+            except OSError:
+                pass
         try:
             self.proc.wait(timeout=5)
         except subprocess.TimeoutExpired:
             self.proc.kill()
+            try:
+                self.proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                pass
 
 
 class _SessaoHttp:

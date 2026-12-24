@@ -12,7 +12,7 @@ máx. 1 conexão · [FALTA: PAX] (assumido 1 adulto).
 ## AVISOS
 
 >> [FALTA: PAX]: a ENTRADA não trouxe; buscas rodadas com 1 adulto.
->> Milhas: sem LATAM Pass no seats-aero. Célula do programa marcada
+>> Milhas: a TAP Miles&Go não está no seats-aero. Célula do programa marcada
    "sem dado: programa fora do seats.aero".
 
 ## TABELA
@@ -25,7 +25,7 @@ Matriz completa, cada célula com PISO · DENSIDADE (sujeito a disponibilidade):
 | dinheiro × executiva | R$ 14.980 · 4 opções/dia |
 | milhas × econômica (Smiles) | 128k milhas + R$ 380 · 3 voos |
 | milhas × executiva (Azul) | 390k milhas + R$ 350 · 2 voos |
-| milhas × executiva (LATAM Pass) | sem dado: programa fora do seats.aero [FALTA: busca manual no programa] |
+| milhas × executiva (TAP Miles&Go) | sem dado: programa fora do seats.aero [FALTA: busca manual no programa] |
 
 Finalistas em dinheiro: companhia que voa | rota e conexões | duração total |
 horários-chave | preço | posição vs faixa típica:

@@ -480,6 +480,388 @@ class TestPontoDeEquilibrio(unittest.TestCase):
 
 
 
+class TestPontosDoBanco(unittest.TestCase):
+    """Quantos pontos do banco viram as milhas da emissão, e se valem o dinheiro que ela evita."""
+
+    def rodar(self, *args):
+        saida = io.StringIO()
+        with mock.patch.object(sys, "argv", ["milheiro.py", *args]), contextlib.redirect_stdout(saida):
+            modulo_milheiro.main()
+        return saida.getvalue()
+
+    def recusa(self, *args):
+        erro = io.StringIO()
+        with self.assertRaises(SystemExit) as fim, contextlib.redirect_stderr(erro):
+            self.rodar(*args)
+        self.assertEqual(fim.exception.code, 2)
+        return erro.getvalue().split("error:")[-1]  # sem o resumo de uso, que cita todas as opções
+
+    def test_proporcao_aceita_o_app_e_o_base_ratio_do_seats_aero(self):
+        # o app diz "3 pra 1"; o seats.aero devolve milhas por ponto (conferido em 2026-12-24)
+        for texto, esperado in (("3", 3.0), ("3,5", 3.5), ("4.5", 4.5), ("1", 1.0), ("0.3333333333333333", 3.0),
+                                ("0.2857142857142857", 3.5), ("0.2222222222222222", 4.5), ("0.25", 4.0),
+                                ("0.5", 2.0), ("0.333", 3.0), ("0,2857", 3.5)):
+            with self.subTest(texto=texto):
+                self.assertEqual(modulo_milheiro.proporcao_br(texto), esperado)
+
+    def test_proporcao_sem_sentido_e_erro(self):
+        for texto in ("0", "-3", "abc", "", "nan", "3:1", "1e-320", "1000"):
+            with self.subTest(texto=texto), self.assertRaises(argparse.ArgumentTypeError):
+                modulo_milheiro.proporcao_br(texto)
+
+    def test_conta(self):
+        self.assertEqual(modulo_milheiro.pontos_do_banco(18000, 3.0), 54000)
+        self.assertEqual(modulo_milheiro.pontos_do_banco(44500, 3.5), 155750)
+        self.assertEqual(modulo_milheiro.pontos_do_banco(134000, 1.0), 134000)
+
+    def test_bonus_reduz_os_pontos_e_arredonda_pra_cima(self):
+        # 59.500 × 3,5 ÷ 1,3 = 160.192,3: com um ponto a menos a emissão não sai
+        self.assertEqual(modulo_milheiro.pontos_do_banco(59500, 3.5, 30), 160193)
+
+    def test_linha_de_comando_diz_quanto_transferir_e_se_cabe(self):
+        saida = self.rodar("--banco", "Livelo", "--proporcao", "0.3333333333333333", "--milhas", "18000",
+                           "--programa", "qatar", "--saldo", "60.000")
+        self.assertIn("Livelo → qatar: 18.000 milhas pedem 54.000 pontos (3 por milha", saida)
+        self.assertIn("Cabe no saldo de 60.000 e sobram 6.000", saida)
+        self.assertIn("app do banco", saida)
+
+    def test_saldo_que_nao_cobre_diz_quanto_falta(self):
+        saida = self.rodar("--banco", "Livelo", "--proporcao", "3,5", "--milhas", "21.500", "--programa",
+                           "flyingblue", "--saldo", "35000")
+        self.assertIn("75.250 pontos (3,5 por milha", saida)
+        self.assertIn("Não cabe no saldo de 35.000: faltam 40.250", saida)
+
+    def test_bonus_que_a_pessoa_informou_aparece_na_conta(self):
+        saida = self.rodar("--banco", "Livelo", "--proporcao", "3.5", "--bonus", "30", "--milhas", "59500",
+                           "--programa", "flyingblue")
+        self.assertIn("160.193 pontos (3,5 por milha, com bônus de 30%)", saida)
+
+    def test_taxa_desconhecida_vira_limite_de_taxa(self):
+        # leitor novo de 2026-12-24, GRU→EZE pra dois: ele achou os R$ 226 na mão
+        saida = self.rodar("--banco", "Livelo", "--proporcao", "3", "--milhas", "18000", "--programa", "qatar",
+                           "--cash", "1846", "--taxas", "desconhecida")
+        self.assertIn("R$ 34,19", saida)
+        self.assertIn("se as taxas ficarem abaixo de R$ 226,00", saida)
+        self.assertIn("R$ 30,00", saida)
+        self.assertIn("média de referência", saida)
+
+    def test_ponto_do_banco_que_vale_mais_que_o_dinheiro_nao_se_transfere(self):
+        # GRU→CDG, 2026-12-24: 45 mil Avios contra R$ 2.756 passa da média de Avios (R$ 61,24 contra R$ 56)
+        # e são 135 mil pontos Livelo, que rendem R$ 20,41 contra R$ 30
+        self.assertIn("acima da média", self.rodar("--cash", "2756", "--taxas", "desconhecida", "--milhas", "45000",
+                                                   "--programa", "qatar"))
+        saida = self.rodar("--banco", "Livelo", "--proporcao", "3", "--milhas", "45000", "--programa", "qatar",
+                           "--cash", "2756", "--taxas", "desconhecida")
+        self.assertIn("R$ 20,41", saida)
+        self.assertIn("pagar em dinheiro", saida)
+        self.assertNotIn("compensa se", saida)
+        self.assertNotIn("Antes de transferir", saida)
+
+    def test_taxa_conhecida_entra_na_conta(self):
+        saida = self.rodar("--banco", "Livelo", "--proporcao", "3.5", "--milhas", "44500", "--programa",
+                           "flyingblue", "--cash", "5353", "--taxas", "68,70")
+        self.assertIn("R$ 33,93", saida)
+        self.assertIn("transferir compensa", saida)
+        self.assertNotIn("se as taxas ficarem", saida)
+
+    def test_ida_e_volta_usa_o_dinheiro_que_a_emissao_evita(self):
+        # ida e volta a R$ 11.699, só-ida a R$ 7.595 e R$ 5.781: emitir a ida evita R$ 5.918
+        saida = self.rodar("--banco", "Livelo", "--proporcao", "1", "--milhas", "150000", "--programa", "azul",
+                           "--ida-e-volta", "11699", "--so-ida", "7595", "--so-volta", "5781", "--sentido", "ida",
+                           "--taxas", "desconhecida")
+        self.assertIn("R$ 39,45", saida)
+
+    def test_regua_da_pessoa_pro_banco_vence_o_preco_de_referencia(self):
+        with tempfile.TemporaryDirectory() as td, \
+                mock.patch.object(modulo_milheiro, "ARQUIVO_USUARIO", Path(td) / "regua-milheiro.md"):
+            gravar("regua", "Livelo", 40)
+            saida = self.rodar("--banco", "livelo", "--proporcao", "3", "--milhas", "18000", "--programa", "qatar",
+                               "--cash", "1846", "--taxas", "0")
+        self.assertIn("R$ 40,00", saida)
+        self.assertIn("valor da sua régua", saida)
+        self.assertIn("pagar em dinheiro", saida)
+
+    def test_taxa_que_passa_do_preco_manda_pagar_em_dinheiro(self):
+        saida = self.rodar("--banco", "Livelo", "--proporcao", "1", "--milhas", "10000", "--programa", "azul",
+                           "--cash", "300", "--taxas", "400")
+        self.assertIn("As taxas (R$ 400,00) igualam ou passam", saida)
+        self.assertNotIn("Antes de transferir", saida)
+
+    def test_sentido_que_nunca_compensa_manda_pagar_em_dinheiro(self):
+        saida = self.rodar("--banco", "Livelo", "--proporcao", "1", "--milhas", "10000", "--programa", "azul",
+                           "--ida-e-volta", "1000", "--so-ida", "900", "--so-volta", "1100", "--sentido", "ida",
+                           "--taxas", "desconhecida")
+        self.assertIn("Emitir só a ida não compensa com nenhuma quantidade de pontos", saida)
+
+    def test_preco_de_referencia_da_pessoa_vence_a_media(self):
+        with tempfile.TemporaryDirectory() as td, \
+                mock.patch.object(modulo_milheiro, "ARQUIVO_USUARIO", Path(td) / "regua-milheiro.md"):
+            gravar("preco", "Livelo", 28)
+            saida = self.rodar("--banco", "Livelo", "--proporcao", "3", "--milhas", "18000", "--programa", "qatar",
+                               "--cash", "1846", "--taxas", "0")
+        self.assertIn("acima do seu preço de referência (R$ 28,00)", saida)
+        self.assertNotIn("MÉDIA DE REFERÊNCIA", saida)
+
+    def test_banco_sem_referencia_marca_falta_e_ainda_diz_quanto_transferir(self):
+        saida = self.rodar("--banco", "Banco X", "--proporcao", "2", "--milhas", "10000", "--programa", "smiles",
+                           "--cash", "900", "--taxas", "60")
+        self.assertIn("20.000 pontos", saida)
+        self.assertIn(FALTA_PRECO, saida)
+
+    def test_uso_errado_e_erro(self):
+        base = ("--milhas", "18000", "--programa", "qatar")
+        self.assertIn("--proporcao", self.recusa("--banco", "Livelo", *base))
+        self.assertIn("--banco", self.recusa("--proporcao", "3", *base))
+        self.assertIn("--banco", self.recusa("--saldo", "60000", *base, "--cash", "10", "--taxas", "1"))
+        self.assertIn("--taxas", self.recusa("--banco", "Livelo", "--proporcao", "3", *base, "--cash", "1846"))
+        self.assertIn("--milhas", self.recusa("--banco", "Livelo", "--proporcao", "3", "--programa", "qatar"))
+        self.assertIn("--estimar", self.recusa("--banco", "Livelo", "--proporcao", "3", *base, "--estimar"))
+        self.assertIn("--proporcao", self.recusa("--equilibrio", "--banco", "Livelo", "--programa", "qatar",
+                                                 "--cash", "1846", "--taxas", "0"))
+
+    def test_loja_do_banco_nao_tem_bonus_nem_proporcao(self):
+        base = ("--banco", "Livelo", "--milhas", "30200", "--programa", "livelo")
+        for extra in (("--bonus", "30"), ("--proporcao", "3")):
+            with self.subTest(extra=extra):
+                self.assertIn(extra[0], self.recusa(*base, *extra))
+        self.assertIn("30.200 pontos", self.rodar(*base, "--proporcao", "1"))
+
+    def test_bonus_aceita_o_sinal_de_percentual(self):
+        base = ("--banco", "Livelo", "--proporcao", "3,5", "--milhas", "59500", "--programa", "iberia", "--bonus")
+        self.assertEqual(self.rodar(*base, "30%"), self.rodar(*base, "30"))
+
+    def test_preco_zero_nao_quebra(self):
+        saida = self.rodar("--banco", "Livelo", "--proporcao", "3", "--milhas", "18000", "--programa", "qatar",
+                           "--cash", "0", "--taxas", "desconhecida")
+        self.assertIn("pagar em dinheiro", saida)
+
+    def test_passagem_da_loja_do_banco_nao_tem_transferencia(self):
+        # leitor novo de 2026-12-24: a Livelo vende passagem direto (programa `livelo` no seats.aero)
+        saida = self.rodar("--banco", "Livelo", "--milhas", "30200", "--programa", "livelo", "--saldo", "35000",
+                           "--cash", "1263", "--taxas", "desconhecida")
+        self.assertIn("Livelo, direto na loja do banco: 30.200 pontos, sem transferência", saida)
+        self.assertIn("Cabe no saldo de 35.000 e sobram 4.800", saida)
+        self.assertIn("R$ 41,82", saida)
+        self.assertNotIn("Antes de transferir", saida)
+        self.assertNotIn("transferir compensa", saida)
+        self.assertIn("usar os pontos compensa se as taxas ficarem abaixo de R$ 357,00", saida)
+
+    def equilibrio(self, *args):
+        return self.rodar("--equilibrio", *args)
+
+    def test_equilibrio_pra_quem_transfere_usa_o_custo_do_ponto_do_banco(self):
+        # leitor novo de 2026-12-24, GRU→EZE pra dois: pela régua da LATAM Pass (R$ 25) o limite dava 36.920
+        # por pessoa; o ponto Livelo custa R$ 30, e o saldo de 60 mil trava antes
+        saida = self.equilibrio("--banco", "Livelo", "--proporcao", "1", "--saldo", "60000", "--programa", "latam",
+                                "--cash", "1846", "--taxas", "desconhecida", "--pax", "2")
+        self.assertIn("menos de 30.766 milhas por pessoa (61.533 no total)", saida)
+        self.assertIn("O saldo de 60.000 pontos Livelo cobre até 30.000 milhas por pessoa (60.000 no total)", saida)
+        self.assertIn("TAXA DESCONHECIDA", saida)
+        self.assertIn("MÉDIA DE REFERÊNCIA", saida)
+
+    def test_equilibrio_do_banco_multiplica_pela_proporcao(self):
+        # 3 pontos de R$ 30 o milheiro = R$ 90 por 1.000 Avios
+        saida = self.equilibrio("--banco", "Livelo", "--proporcao", "3", "--programa", "qatar",
+                                "--cash", "1846", "--taxas", "0")
+        self.assertIn("R$ 90,00", saida)
+        self.assertIn("menos de 20.511 milhas", saida)
+        self.assertNotIn("O saldo de", saida)
+        com_bonus = self.equilibrio("--banco", "Livelo", "--proporcao", "3", "--bonus", "50", "--programa", "qatar",
+                                    "--cash", "1846", "--taxas", "0")
+        self.assertIn("R$ 60,00", com_bonus)
+
+    def test_equilibrio_do_banco_em_ida_e_volta(self):
+        saida = self.equilibrio("--banco", "Livelo", "--proporcao", "1", "--programa", "azul", "--pax", "2",
+                                "--ida-e-volta", "11699", "--so-ida", "7595", "--so-volta", "5781",
+                                "--taxas", "desconhecida")
+        self.assertIn("a soma dos dois sentidos menor que 194.983 milhas por pessoa (389.966 no total)", saida)
+
+    def test_equilibrio_do_banco_sem_referencia_marca_falta(self):
+        saida = self.equilibrio("--banco", "Banco X", "--proporcao", "1", "--programa", "azul",
+                                "--cash", "1000", "--taxas", "50")
+        self.assertIn(FALTA_PRECO, saida)
+        self.assertIn('--gravar preco "Banco X"', saida)
+
+    def test_avios_da_finnair_caem_na_mesma_regua(self):
+        self.assertEqual(modulo_milheiro.chave_programa("finnair"), "avios")
+
+    def test_minimo_sai_da_tabela_das_referencias(self):
+        for banco, programa, esperado in (
+                ("Livelo", "latam", 12000), ("livelo", "LATAM Pass", 12000), ("Livelo", "smiles", 10000),
+                ("Livelo", "azul", 1000), ("Livelo", "Azul Fidelidade", 1000), ("Livelo", "qatar", 3000),
+                ("Livelo", "iberia", 3500), ("Esfera", "iberia", 15000), ("Livelo", "copa", 3000),
+                ("Livelo", "connectmiles", 3000), ("Livelo", "flyingblue", 3500), ("Livelo", "Flying Blue", 3500),
+                ("Livelo", "Aeroméxico", 3500), ("Esfera", "tap", 30000), ("Esfera", "Turkish Miles&Smiles", 30000),
+                # fora da lista daquele banco, nome genérico, banco que a tabela não traz
+                ("Livelo", "tap", None), ("Esfera", "qatar", None), ("Esfera", "etihad", None),
+                ("Livelo", "avios", None), ("Banco X", "smiles", None), ("Livelo", " ", None)):
+            with self.subTest(banco=banco, programa=programa):
+                self.assertEqual(modulo_milheiro.minimo_da_tabela(banco, programa), esperado)
+
+    def test_emissao_abaixo_do_minimo_transfere_o_minimo(self):
+        # revisão de 2026-12-24: saía "cabe no saldo" e "transferir compensa" pra quem tem 10 mil pontos num
+        # banco que só transfere a partir de 30 mil
+        saida = self.rodar("--banco", "Esfera", "--proporcao", "1", "--milhas", "6000", "--programa", "smiles",
+                           "--saldo", "10000", "--cash", "500", "--taxas", "40")
+        self.assertIn("6.000 milhas pedem 6.000 pontos (1 por milha), abaixo do mínimo de 30.000 por transferência: "
+                      "saem 30.000 pontos e sobram 24.000 milhas no programa", saida)
+        self.assertIn("Se o app mostrar mínimo menor (clube ou parte em dinheiro), refaça com --minimo", saida)
+        self.assertIn("Não cabe no saldo de 10.000: faltam 20.000", saida)
+        self.assertIn("rendem R$ 15,33, abaixo", saida)
+        self.assertIn("pagar em dinheiro", saida)
+        self.assertNotIn("transferir compensa", saida)
+        # as milhas que sobram não somem: quem já tem uso pra elas refaz a conta
+        self.assertIn("uso pras 24.000 milhas que sobram", saida)
+        self.assertIn("R$ 76,67", saida)
+
+    def test_minimo_que_ainda_compensa_nao_fala_em_sobra_com_uso(self):
+        saida = self.rodar("--banco", "Esfera", "--proporcao", "1", "--milhas", "25000", "--programa", "smiles",
+                           "--saldo", "40000", "--cash", "2000", "--taxas", "0")
+        self.assertIn("saem 30.000 pontos e sobram 5.000 milhas", saida)
+        self.assertIn("Cabe no saldo de 40.000 e sobram 10.000", saida)
+        self.assertIn("rendem R$ 66,67", saida)
+        self.assertIn("transferir compensa", saida)
+        self.assertNotIn("uso pras", saida)
+
+    def test_minimo_entra_no_limite_de_taxa(self):
+        # 30.000 pontos a R$ 35 custam R$ 1.050: a taxa só pode ir até R$ 150
+        saida = self.rodar("--banco", "Esfera", "--proporcao", "1", "--milhas", "20000", "--programa", "azul",
+                           "--cash", "1200", "--taxas", "desconhecida")
+        self.assertIn("se as taxas ficarem abaixo de R$ 150,00", saida)
+
+    def test_minimo_informado_vence_o_da_tabela(self):
+        # na Livelo o clube baixa o mínimo de Smiles e LATAM Pass
+        base = ("--banco", "Livelo", "--proporcao", "1", "--milhas", "6000", "--programa", "latam", "--saldo", "8000")
+        self.assertIn("saem 12.000 pontos", self.rodar(*base))
+        com_clube = self.rodar(*base, "--minimo", "1.000")
+        self.assertNotIn("saem", com_clube)
+        self.assertIn("Cabe no saldo de 8.000 e sobram 2.000", com_clube)
+
+    def test_minimo_com_bonus_conta_as_milhas_que_chegam(self):
+        # 10.000 pontos com 100% viram 20.000 milhas; a emissão usa 12.000
+        saida = self.rodar("--banco", "Livelo", "--proporcao", "1", "--bonus", "100", "--milhas", "12000",
+                           "--programa", "smiles")
+        self.assertIn("saem 10.000 pontos e sobram 8.000 milhas", saida)
+
+    def test_loja_do_banco_nao_tem_minimo(self):
+        base = ("--banco", "Esfera", "--milhas", "5000", "--programa", "esfera")
+        self.assertIn("5.000 pontos, sem transferência", self.rodar(*base))
+        self.assertIn("--minimo", self.recusa(*base, "--minimo", "30000"))
+
+    def test_minimo_so_com_banco(self):
+        self.assertIn("--banco", self.recusa("--minimo", "1000", "--milhas", "10", "--programa", "azul",
+                                             "--cash", "10", "--taxas", "1"))
+
+    def test_equilibrio_avisa_quando_o_minimo_passa_do_limite(self):
+        # R$ 500 a R$ 35 por 1.000 pontos dão até 14.285, e a Esfera só transfere a partir de 30 mil
+        saida = self.equilibrio("--banco", "Esfera", "--proporcao", "1", "--saldo", "40000", "--programa", "latam",
+                                "--cash", "500", "--taxas", "desconhecida")
+        self.assertIn("menos de 14.285 milhas (não chega às 30.000 do mínimo de transferência: só compensa pra quem "
+                      "já tem uso pras que sobrarem)", saida)
+        self.assertEqual(saida.count("refaça com --minimo"), 1)
+        acima = self.equilibrio("--banco", "Livelo", "--proporcao", "1", "--saldo", "60000", "--programa", "latam",
+                                "--cash", "1846", "--taxas", "desconhecida", "--pax", "2")
+        self.assertNotIn("mínimo", acima)
+        # empate: R$ 300 pagam exatos 10.000 pontos, que é o mínimo, então todo preço abaixo do limite gasta o mínimo
+        empate = self.equilibrio("--banco", "Livelo", "--proporcao", "1", "--programa", "smiles", "--cash", "300",
+                                 "--taxas", "0")
+        self.assertIn("menos de 10.000 milhas (não chega às 10.000 do mínimo", empate)
+
+    def test_equilibrio_em_ida_e_volta_avisa_quando_algum_limite_fica_abaixo_do_minimo(self):
+        viagem = ("--ida-e-volta", "900", "--so-ida", "500", "--so-volta", "500", "--taxas", "desconhecida")
+        saida = self.equilibrio("--banco", "Livelo", "--proporcao", "1", "--programa", "smiles", *viagem)
+        self.assertNotIn("mínimo", saida)  # 13.333 num sentido, mínimo de 10.000
+        # LATAM Pass, mínimo de 12.000 na Livelo: 11.666 num sentido fica abaixo, e os 26.666 dos dois juntos não
+        viagem = ("--ida-e-volta", "800", "--so-ida", "450", "--so-volta", "450", "--taxas", "desconhecida")
+        saida = self.equilibrio("--banco", "Livelo", "--proporcao", "1", "--programa", "latam", *viagem)
+        ida, _, juntos = (linha for linha in saida.splitlines() if linha.startswith("- "))
+        self.assertIn("menos de 11.666 milhas (não chega às 12.000 do mínimo", ida)
+        self.assertIn("menor que 26.666 milhas", juntos)
+        self.assertNotIn("mínimo", juntos)
+
+    def test_saldo_abaixo_do_minimo_nao_transfere(self):
+        saida = self.equilibrio("--banco", "Esfera", "--proporcao", "1", "--saldo", "20000", "--programa", "latam",
+                                "--cash", "2000", "--taxas", "desconhecida")
+        self.assertIn("O saldo de 20.000 pontos Esfera não chega ao mínimo de 30.000 por transferência", saida)
+        self.assertIn("refaça com --minimo", saida)
+        self.assertNotIn("cobre até", saida)
+
+    def test_minimo_fora_da_tabela_nao_passa_calado(self):
+        # revisão de 2026-12-24: `avios` é nome da régua, não de programa, e saía sem mínimo e sem aviso
+        for banco, programa in (("Esfera", "avios"), ("Esfera", "qatar"), ("Itaú", "smiles")):
+            for modo in (("--milhas", "5000"), ("--equilibrio", "--cash", "900", "--taxas", "0")):
+                with self.subTest(banco=banco, programa=programa, modo=modo[0]):
+                    base = ("--banco", banco, "--proporcao", "2", "--programa", programa, *modo)
+                    if banco == "Itaú" and "--equilibrio" in modo:
+                        continue  # sem custo do ponto, sai [FALTA] antes
+                    self.assertIn("MÍNIMO NÃO CONFERIDO", self.rodar(*base))
+                    self.assertNotIn("MÍNIMO NÃO CONFERIDO", self.rodar(*base, "--minimo", "1000"))
+        self.assertNotIn("MÍNIMO NÃO CONFERIDO", self.rodar("--banco", "Esfera", "--proporcao", "1", "--milhas", "5000",
+                                                            "--programa", "smiles"))
+
+    def test_saldo_que_nao_chega_nao_manda_transferir(self):
+        # revisão de 2026-12-24: "faltam 22.000" e, na linha de baixo, "transferir compensa"
+        base = ("--banco", "Esfera", "--proporcao", "1", "--milhas", "6000", "--programa", "smiles", "--saldo", "8000",
+                "--cash", "1500", "--taxas")
+        saida = self.rodar(*base, "40")
+        self.assertIn("faltam 22.000", saida)
+        self.assertIn("transferir compensaria, mas o saldo não chega", saida)
+        self.assertNotIn("Antes de transferir", saida)
+        saida = self.rodar(*base, "desconhecida")
+        self.assertIn("transferir compensaria com taxas abaixo de R$ 450,00, mas o saldo não chega", saida)
+
+    def test_equilibrio_do_banco_fala_em_milhas_do_programa(self):
+        # revisão de 2026-12-24: "32.877 pontos" num texto de pontos Livelo se lê como ponto do banco, 3 vezes menos
+        viagem = ("--ida-e-volta", "11699", "--so-ida", "7595", "--so-volta", "5781")
+        saida = self.equilibrio("--banco", "Livelo", "--proporcao", "3", "--saldo", "100000", "--programa", "qatar",
+                                "--taxas", "desconhecida", "--pax", "2", *viagem)
+        self.assertIn("só a ida em milhas", saida)
+        self.assertIn("menos de 32.877 milhas por pessoa (65.755 no total)", saida)
+        self.assertIn("O saldo de 100.000 pontos Livelo cobre até 16.666 milhas por pessoa (33.333 no total)", saida)
+        self.assertNotIn("pontos por pessoa", saida)
+
+    def test_equilibrio_na_loja_do_banco_fala_em_pontos(self):
+        saida = self.equilibrio("--banco", "Livelo", "--programa", "livelo", "--saldo", "35000",
+                                "--cash", "1263", "--taxas", "desconhecida")
+        self.assertIn("menos de 42.100 pontos", saida)
+        self.assertIn("cobre até 35.000.", saida)
+        self.assertNotIn("milhas", saida)
+
+    def test_media_do_banco_diz_como_gravar_o_valor_do_banco(self):
+        # revisão de 2026-12-24: o aviso mandava gravar a régua do programa, que não muda esta conta
+        for modo in (("--milhas", "18000"), ("--equilibrio",)):
+            with self.subTest(modo=modo):
+                saida = self.rodar("--banco", "Livelo", "--proporcao", "3", "--programa", "qatar", "--cash", "2000",
+                                   "--taxas", "0", *modo)
+                self.assertIn('--gravar preco "Livelo" <valor>', saida)
+                self.assertNotIn("--gravar regua", saida)
+
+    def test_valor_ilegivel_na_regua_do_banco_avisa(self):
+        # revisão de 2026-12-24: o aviso saía no --equilibrio e sumia no --banco
+        with tempfile.TemporaryDirectory() as td, \
+                mock.patch.object(modulo_milheiro, "ARQUIVO_USUARIO", Path(td) / "regua-milheiro.md"):
+            gravar("regua", "Livelo", 20)
+            arquivo = modulo_milheiro.ARQUIVO_USUARIO
+            arquivo.write_text(arquivo.read_text(encoding="utf-8").replace("20,00", "vinte"), encoding="utf-8")
+            for modo in (("--milhas", "18000"), ("--equilibrio",)):
+                ECOS.clear()
+                with self.subTest(modo=modo):
+                    saida = self.rodar("--banco", "Livelo", "--proporcao", "3", "--programa", "qatar",
+                                       "--cash", "2000", "--taxas", "0", *modo)
+                    self.assertEqual(saida.count("não entendi o valor de Livelo na régua: 'vinte'"), 1)
+        ECOS.clear()
+
+    def test_numero_que_nao_e_numero_e_erro_claro(self):
+        base = ("--banco", "Livelo", "--proporcao", "3", "--programa", "qatar")
+        for extra in (("--milhas", "nan"), ("--milhas", "inf"), ("--milhas", "1e400"),
+                      ("--milhas", "18000", "--saldo", "nan"), ("--milhas", "18000", "--bonus", "inf")):
+            with self.subTest(extra=extra):
+                self.assertIn("não entendi o valor", self.recusa(*base, *extra))
+
+    def test_acento_no_nome_do_banco_nao_separa_o_valor(self):
+        self.assertEqual(modulo_milheiro.chave_programa("Itaú"), modulo_milheiro.chave_programa("ITAU"))
+
+
 class TestIdaEVolta(unittest.TestCase):
     """Ida e volta: o lado do dinheiro é o que a emissão evita, não o só-ida do sentido.
 
@@ -1044,7 +1426,7 @@ class TestDocumentacao(unittest.TestCase):
             with self.subTest(arquivo=nome):
                 self.assertNotIn("JetBlue não existe no MCP", self.ler(nome))
         seats = self.ler("references/seats-aero.md")
-        self.assertIn("34 em `programs`", seats)
+        self.assertIn("35 em `programs`", seats)
         self.assertIn("`jetblue`", seats)
 
     def test_textos_mandam_a_regua_da_pessoa_pra_fora_da_pasta(self):
@@ -1173,13 +1555,14 @@ class TestDocumentacao(unittest.TestCase):
         self.assertIn("## Rota doméstica", skill)
         secao = skill.split("## Rota doméstica")[1].split("\n## ")[0]
         self.assertIn("não pesquisada: rota doméstica", secao)
-        for programa in ("smiles", "azul", "american", "aeroplan", "united", "livelo", "delta", "virginatlantic"):
+        for programa in ("smiles", "azul", "latam", "american", "aeroplan", "united", "livelo", "delta",
+                         "virginatlantic"):
             with self.subTest(programa=programa):
                 self.assertIn(f'"{programa}"', secao)
         # achados da pesquisa de ponta a ponta de 2026-11-09 (São Paulo⇄Recife, sem login)
         for trecho in ("Emirates", "LATAM", "app do banco", "armadilha 36", "armadilha 37", "por sentido",
                        "`max_stops: 0`", '`operating_carriers: ["LA"]`', "sem repetir programa",
-                       "sem dado: programa fora do seats.aero"):
+                       "sem dado: rota não monitorada pelo seats.aero", "conferir no chat da Finnair"):
             with self.subTest(trecho=trecho):
                 self.assertIn(trecho, secao)
 
@@ -1188,6 +1571,74 @@ class TestDocumentacao(unittest.TestCase):
         for nome in ("README.md", "references/fatos-programas.md", "references/seats-aero.md"):
             with self.subTest(arquivo=nome):
                 self.assertIn("Virgin Atlantic", self.ler(nome))
+
+    def test_nenhum_texto_diz_que_a_latam_pass_esta_fora_do_seats_aero(self):
+        # 2026-12-24: `latam` entrou em `programs`. Com o texto antigo, três de quatro leitores novos
+        # afirmaram à pessoa que o programa não estava lá
+        frases = ("LATAM Pass não está no seats.aero", "LATAM Pass não está nele", "LATAM Pass fora", "Pass:** fora",
+                  "Sem LATAM Pass no seats", "sem LATAM Pass no seats", 'fora do seats.aero" (LATAM Pass)',
+                  "Ainda fora: LATAM Pass")
+        textos = {nome: self.ler(nome) for nome in self.ARQUIVOS if nome != "MUDANCAS.md"}
+        textos["exemplo"] = EXEMPLO.read_text(encoding="utf-8")
+        if TEM_PLUGIN:
+            textos["README da raiz"] = (RAIZ_DO_PLUGIN / "README.md").read_text(encoding="utf-8")
+        for nome, texto in textos.items():
+            corrido = " ".join(texto.split())
+            for frase in frases:
+                with self.subTest(arquivo=nome, frase=frase):
+                    self.assertNotIn(frase, corrido)
+        for nome in ("SKILL.md", "README.md", "references/seats-aero.md", "references/fatos-programas.md"):
+            with self.subTest(arquivo=nome):
+                self.assertIn("cobertura parcial", self.ler(nome))
+        self.assertIn("LATAM Pass", re.search(r"^description: (.+)$", self.ler("SKILL.md"), re.MULTILINE).group(1))
+
+    def test_metodo_avisa_dos_dois_precos_da_latam_pass_em_voo_de_parceira(self):
+        self.assertIn("armadilha 44", self.ler("SKILL.md"))
+        armadilhas = self.ler("references/armadilhas.md")
+        for trecho in ("138.670", "68.400", "LA6349"):
+            with self.subTest(trecho=trecho):
+                self.assertIn(trecho, armadilhas)
+
+    def test_voo_da_latam_com_avios_tem_tabela_data_e_fonte(self):
+        fatos = self.ler("references/fatos-programas.md")
+        secao = fatos.split("## Voo da LATAM com Avios")[1].split("\n## ")[0]
+        for linha in ("| Dentro do Brasil | 6.000 | 14.000 |", "| Brasil–América do Sul | 13.000 | 20.000 |",
+                      "| Brasil–América Central e do Norte | 28.500 | 74.500 |", "| Brasil–Europa | 33.500 | 90.000 |"):
+            with self.subTest(linha=linha):
+                self.assertIn(linha, secao)
+        for trecho in ("https://www.finnair.com/en/finnair-plus/", "2026-12-24", "LATAM Chile", "chat",
+                       "British Airways", "9.000", "11.000"):
+            with self.subTest(trecho=trecho):
+                self.assertIn(trecho, secao)
+
+    def test_metodo_diz_quanto_transferir_e_o_que_trava(self):
+        # leitor novo de 2026-12-24: mandou transferir 54 mil pontos pra uma conta que ainda não existia,
+        # numa viagem a 26 dias, com regra de 30 dias pra emitir pra outra pessoa
+        skill = self.ler("SKILL.md")
+        self.assertIn("que o banco da pessoa alcança", skill.split("## Rota doméstica")[1].split("\n## ")[0])
+        for trecho in ("- 7C.", "`list_transfer_program_mileage_programs`", "scripts/milheiro.py --banco",
+                       "`--banco <banco> --proporcao <proporção> --saldo <pontos no banco>`", "loja do próprio banco",
+                       "`>> Antes de transferir:`", "`--bonus <percentual>`", "`--minimo <pontos>`", "armadilha 46",
+                       "tira a emissão do veredito"):
+            with self.subTest(trecho=trecho):
+                self.assertIn(trecho, skill)
+        travas = self.ler("references/fatos-programas.md").split("## Antes de transferir")[1].split("\n## ")[0]
+        for trecho in ("30 dias", "Qatar", "Finnair", "Azul", "7 dias úteis", "3 dias úteis", "não volta",
+                       "Smiles", "LATAM Pass", "(12.000)", "(30.000)",
+                       "25 pessoas diferentes por ano", "25 ou mais terceiros", "lista de beneficiários"):
+            with self.subTest(trecho=trecho):
+                self.assertIn(trecho, travas)
+
+    def test_menor_preco_em_milhas_pode_ser_sem_mala(self):
+        # leitor novo de 2026-12-24: a pessoa ia despachar mala, e ele não sabia da tarifa Light
+        self.assertIn("tarifa sem mala", self.ler("SKILL.md"))
+        malas = self.ler("references/fatos-programas.md").split("## Mala na tarifa em milhas")[1].split("\n## ")[0]
+        for trecho in ("08/09/2026", "Light", "Standard", "Flex", "23 kg", "Smiles", "LATAM Pass"):
+            with self.subTest(trecho=trecho):
+                self.assertIn(trecho, malas)
+
+    def test_busca_tem_paginacao(self):
+        self.assertIn("`next_offset`", self.ler("references/seats-aero.md"))
 
     def test_metodo_traz_o_que_a_pesquisa_real_cobrou(self):
         # pesquisa de ponta a ponta de 2026-11-09, São Paulo⇄Recife
@@ -1442,15 +1893,15 @@ class TestAudit(unittest.TestCase):
         self.assertTrue(any("dinheiro × executiva" in v for v in viol))
 
     def test_programa_fora_do_seats_aero_tem_marcador_proprio(self):
-        # LATAM Pass não está no seats.aero: "sem estoque" afirmaria o que ninguém conferiu
+        # TAP Miles&Go não está no seats.aero: "sem estoque" afirmaria o que ninguém conferiu
         viol = audit.auditar(self.bom.replace("390k milhas + R$ 350 · 2 voos",
                                               "sem dado: programa fora do seats.aero"))
         self.assertEqual(viol, [])
 
     def test_exemplo_nao_chama_programa_sem_cobertura_de_sem_estoque(self):
-        linhas_latam = [l for l in self.bom.splitlines() if "LATAM Pass" in l and l.startswith("|")]
-        self.assertTrue(linhas_latam)
-        for linha in linhas_latam:
+        linhas_tap = [l for l in self.bom.splitlines() if "TAP Miles&Go" in l and l.startswith("|")]
+        self.assertTrue(linhas_tap)
+        for linha in linhas_tap:
             self.assertIn("sem dado: programa fora do seats.aero", linha)
             self.assertNotIn("sem estoque no cache", linha)
 
@@ -1488,6 +1939,63 @@ class TestAudit(unittest.TestCase):
         viol = audit.auditar(self.RECORTE.replace("Voar dia 18.", chave), recorte=True)
         self.assertTrue(any("chave" in v for v in viol))
 
+    def test_veredito_que_manda_transferir_exige_as_travas(self):
+        manda = self.RECORTE.replace("Voar dia 18.", "Transfira 54.000 pontos Livelo pra Qatar e emita.")
+        viol = audit.auditar(manda, recorte=True)
+        self.assertTrue(any("Antes de transferir" in v for v in viol))
+        com_travas = manda.replace(">> recorte: só a data mais barata", ">> Antes de transferir: 3 pontos por Avios "
+                                   "(seats.aero), crédito em até 7 dias úteis, conta da Qatar com 30 dias")
+        self.assertEqual(audit.auditar(com_travas, recorte=True), [])
+
+    # frases de respostas reais e das revisões de 2026-12-24, inclusive com a linha quebrada no meio
+    MANDA_TRANSFERIR = (
+        "Vale\ntransferir 54.000 pontos.", "Compensa\ntransferir da Livelo.",
+        "Se não quiser pagar em dinheiro transfira 54.000 pontos.",
+        "Transferir 54.000 pontos da Livelo pra Qatar e emitir a ida.",
+        "1. Abrir a conta\n2. Transferir 54.000 pontos", "**Transferir** 54.000 pontos.",
+        "Recomendo transferir os 54.000 pontos.", "O caminho é transferir da Livelo.", "Emita depois de transferir.",
+        "Vale a pena você transferir.", "É preciso transferir com 7 dias de folga.",
+        "Até 30 mil por pessoa: faça a transferência logo, pelo prazo de até 7 dias úteis.",
+        "Mande 54.000 pontos da Livelo pra Qatar.", "Emita transferindo da Livelo.",
+        "Emita a volta pela Qatar, transferindo 27.000 pontos da Livelo.", "Comece transferindo 30.000 pontos.",
+        "Se pedir menos de 30 mil por pessoa, com taxa baixa, vale transferir o total para lá.",
+        "Mesmo sem bônus vale transferir.", "Transfere os pontos hoje.", "Vale transferi-los já.",
+        "Você transfere 27.000 pontos Livelo pra Qatar e emite a volta.", "Aí você transfere 27.000 pontos.",
+        "Vocês transferem 45.182 pontos hoje.", "Se a taxa ficar abaixo de R$ 226, transfira.",
+        "Abra a conta na Qatar e só depois transfira.",
+        "Transfira 54.000 pontos porque pagar em dinheiro sairia mais caro.",
+        "Não pague em dinheiro e transfira 54.000 pontos.", "Não deixe de transferir hoje.",
+        "Não esqueça de transferir 27.000 pontos antes de emitir.", "Eu transferiria 54.000 pontos hoje.",
+        "Vale transferir 54.000 pontos, e a passagem em dinheiro custaria R$ 1.846.")
+    NAO_MANDA_TRANSFERIR = (
+        "Pague em dinheiro e não transfira os pontos.", "Emita sem transferir nada.",
+        "Use as milhas que já tem na LATAM Pass.", "Ponto transferido não volta.",
+        "Pague em dinheiro. A Livelo transfere pra Qatar a 3 por 1 e não compensa.",
+        "A Livelo só transfere a partir de 12.000 pontos.", "A conexão em GRU transfere a mala automaticamente.",
+        "Pague em dinheiro: não\ntransfira nada.", "Jamais transfira agora.",
+        "Dá, e você não precisa transferir: resgate na própria Livelo.",
+        "Transferindo, nada do que apareceu cabe no saldo.", "Transferir não compensa.",
+        "Transferir os pontos não vale a pena.", "Transferir renderia menos que pagar.",
+        "Pague em dinheiro, porque transferir renderia menos.", "Pague em dinheiro porque transferir rende menos.",
+        "Pague em dinheiro em vez de transferir os pontos.", "Pague em dinheiro: é melhor do que transferir.",
+        "Pague em dinheiro. Transferir 27.000 pontos, nesse caso, não compensa.",
+        "Pague em dinheiro. Transferir os pontos e emitir sai mais caro que pagar.",
+        "Guarde os pontos: transferir agora não compensa.", "Não vale a pena você transferir.",
+        "Só valeria a pena transferir com bônus.", "Nenhuma opção justifica transferir os pontos.",
+        "Abra a conta na LATAM Pass, que ainda não exige transferir nada.", "Não mova pontos antes de ver o voo.",
+        "Use a loja da Livelo, sem transferência.", "Pague em dinheiro, sem precisar transferir.",
+        "Eu não transferiria agora.", "O mínimo da Esfera é 30.000 pontos, e por isso transferir não fecha.",
+        "Compre em dinheiro. Transferir 30.000 pontos pra usar 12.684 não faz sentido.")
+
+    def test_so_quem_manda_transferir_precisa_das_travas(self):
+        for frases, manda in ((self.MANDA_TRANSFERIR, True), (self.NAO_MANDA_TRANSFERIR, False)):
+            for frase in frases:
+                for titulo in ("## VEREDITO\n\n", "## VEREDITO\n"):
+                    with self.subTest(frase=frase, titulo=titulo):
+                        texto = self.RECORTE.replace("## VEREDITO\n\nVoar dia 18.", titulo + frase)
+                        viol = audit.auditar(texto, recorte=True)
+                        self.assertEqual(any("Antes de transferir" in v for v in viol), manda)
+
     def test_linha_de_comando_com_recorte(self):
         with tempfile.TemporaryDirectory() as td:
             arq = Path(td) / "saida.md"
@@ -1499,7 +2007,7 @@ class TestAudit(unittest.TestCase):
 
     def so_com(self, marcador):
         """SAÍDA em que a única linha de `milhas × executiva` traz só esse marcador."""
-        linhas = [l for l in self.bom.splitlines() if not (l.startswith("|") and "LATAM Pass" in l)]
+        linhas = [l for l in self.bom.splitlines() if not (l.startswith("|") and "TAP Miles&Go" in l)]
         return "\n".join(linhas).replace("390k milhas + R$ 350 · 2 voos", marcador)
 
     def test_marcador_de_preco_alto_escondido(self):

@@ -12,19 +12,21 @@ Skill é um pacote de instruções que ensina o Claude a fazer uma tarefa sempre
 - As datas mais baratas da rota, as conexões e o risco de cada uma.
 - A conta do milheiro de cada emissão: (preço em dinheiro − taxas) ÷ milhas × 1.000. Milheiro é quanto cada 1.000 milhas estão valendo naquela passagem.
 - A comparação com a sua régua, que é o valor máximo que você aceita pagar por 1.000 milhas de cada programa.
+- Com os pontos na Livelo ou na Esfera: quantos transferir, se cabem no seu saldo, se valem mais que o dinheiro e o que conferir antes, porque ponto transferido não volta.
 - Avisos do que você precisa conferir. Quando um dado não veio, ela escreve que não veio.
 
 ## Limites (leia antes de confiar)
 
-- **O programa LATAM Pass não está no seats.aero.** Voo da LATAM ainda pode aparecer por Delta e Virgin Atlantic, com pouca cobertura. A skill avisa, e pra emitir com LATAM Pass você confere no site da LATAM.
+- **A LATAM Pass tem cobertura parcial no seats.aero.** Em 24/12/2026 ele acompanhava 19 rotas saindo de Guarulhos e nenhuma entre São Paulo e Rio. Fora dessas rotas a skill avisa, e você confere no site da LATAM. Em voo operado por parceira, como a Delta, o preço que aparece é o do site, e a central da LATAM pode ter um menor.
 - **Azul não informa quantos assentos restam.** Viajando em 2 pessoas ou mais, confirme no site da Azul. A busca da Azul também só mostra voo da própria Azul: voo de parceiro pelo Azul pelo Mundo sai como pista, marcado `[conferir preço no site da Azul]`.
 - **O Google Flights não tem API oficial.** O servidor lê a página pública do Google e pode parar sem aviso se o Google mudar o site. Quando isso acontece, a skill marca "sem dado" naquela parte e segue.
 - **O seats.aero é uma foto, não o estoque ao vivo.** O dado tem de horas a dias. Antes de transferir pontos, confira o assento no site do programa, porque transferência não volta.
 - **Sem assinatura Pro do seats.aero, só os próximos 60 dias.** Sem login o serviço é grátis e não pede cadastro, mas recusa datas além de 60 dias. A skill avisa quando isso afeta a sua busca.
 - **O seats.aero esconde emissão com preço muito alto.** Por padrão, emissão de preço dinâmico acima de um limite não aparece, e sem login não dá pra desligar isso. Na Azul, em 09/11/2026, sumiu o que passava de uns 150 mil milhas por trecho. A skill marca "preço alto, escondido pelo seats.aero": existe emissão, e o valor você vê no site do programa.
-- **Voo dentro do Brasil sai sem executiva.** Em rota doméstica a skill só pesquisa executiva se você pedir. Nas milhas, ela olha Smiles e Azul e também programas de fora que emitem Gol, Azul e LATAM, como American, Aeroplan, United, Delta e Virgin Atlantic. Esses só servem se você tem os pontos ou um caminho de transferência.
+- **Voo dentro do Brasil sai sem executiva.** Em rota doméstica a skill só pesquisa executiva se você pedir. Nas milhas, ela olha Smiles, Azul e LATAM Pass e também programas de fora que emitem Gol, Azul e LATAM, como American, Aeroplan, United, Delta e Virgin Atlantic. Esses só servem se você tem os pontos ou um caminho de transferência.
 - **O seats.aero não diz se o preço é promocional ou tarifa pública.** Com a conta Pro, a skill compara o mesmo voo em outros programas e marca `[provável tarifa pública]`. Sem login essa conferência não existe, e a skill avisa.
-- **Bônus de transferência é com você.** A skill não acompanha promoção. Veja no app do banco o bônus ativo, a proporção e a data limite.
+- **Bônus de transferência é com você.** A skill não acompanha promoção. Ela traz a proporção e o mínimo da Livelo e da Esfera, com a data em que foram conferidos: confirme no app do banco, junto com o bônus ativo e a data limite.
+- **Tarifa em milhas pode vir sem mala.** O menor preço da Flying Blue, da Smiles na Gol e da LATAM Pass costuma ser sem mala despachada, e o seats.aero não diz qual tarifa é. A skill avisa. Confira a mala na tela antes de transferir.
 - **Ela não emite nem compra nada.** Só pesquisa e faz a conta.
 - **Testada no Mac em 08/11/2026.** A instalação como plugin foi testada em 09/11/2026, no Claude Code 2.1.309. No Windows os comandos mudam e nada foi testado, nem o instalador: peça pro Claude Code adaptar cada passo.
 - **Uso pessoal.** O seats.aero não permite uso comercial da API sem autorização por escrito. Se for atender cliente, fale com eles antes.
@@ -273,8 +275,8 @@ A skill não manda nada pra quem a criou. Os valores da sua régua ficam só no 
 
 O [Travel Hacking Toolkit](https://github.com/borski/travel-hacking-toolkit), de Michael Borohovski (licença MIT), foi o ponto de partida das fontes de conferência desta versão. É um kit de pesquisa de voos e pontos focado em cartões e programas dos Estados Unidos.
 
-Veio de lá: a ideia de conferir o preço em mais de uma fonte gratuita (Kiwi e Skiplagged) e duas dicas sobre o seats.aero, o limite de 60 dias sem login e o cuidado com o filtro por banco. Tudo foi testado em rotas saindo do Brasil antes de entrar aqui. Também veio de lá a ideia de instalar como plugin do Claude Code; os arquivos do plugin daqui foram escritos a partir da documentação do Claude Code.
+Veio de lá: a ideia de conferir o preço em mais de uma fonte gratuita (Kiwi e Skiplagged) e duas dicas sobre o seats.aero, o limite de 60 dias sem login e o cuidado com o filtro por banco. Tudo foi testado em rotas saindo do Brasil antes de entrar aqui. Também veio de lá a ideia de instalar como plugin do Claude Code; os arquivos do plugin daqui foram escritos a partir da documentação do Claude Code. E a dica de que a Finnair emite voo da LATAM por tabela fixa: os valores daqui foram lidos na página da Finnair.
 
 Foi escrito para o Brasil: o método de pesquisa, o catálogo de armadilhas, a conta do milheiro, a régua, os scripts e a cobertura de Smiles, Azul, LATAM Pass, Livelo e Esfera.
 
-Nenhum trecho de texto ou código foi copiado do toolkit (comparação dos arquivos feita em 08/11/2026), por isso não há trecho sob o aviso MIT nesta pasta. Se você copiar algo de lá, mantenha o aviso MIT dele.
+Nenhum trecho de texto ou código foi copiado do toolkit (comparação dos arquivos feita em 24/12/2026), por isso não há trecho sob o aviso MIT nesta pasta. Se você copiar algo de lá, mantenha o aviso MIT dele.

@@ -41,6 +41,21 @@ pontos de equilíbrio = (preço cash − taxas de emissão) ÷ valor da régua �
 
 Abaixo desse número de pontos, a emissão passa da régua; nele ou acima, o padrão é pagar em dinheiro. É o que a pessoa compara com o que o site do programa pedir. Comando: `python3 scripts/milheiro.py --equilibrio --cash <preço> --taxas <taxas> --programa <programa>`. Com `--taxas desconhecida` o limite sai calculado com taxa zero, e o real é menor. Preço e taxas entram no total do grupo; com `--pax <número de passageiros>` o limite sai por pessoa e no total, pra comparar na mesma base que o site do programa mostrar. Em ida e volta, os três preços entram no lugar de `--cash` e o script devolve os três limites de uma vez (só a ida, só a volta, os dois juntos): `python3 scripts/milheiro.py --equilibrio --ida-e-volta <ida e volta> --so-ida <só-ida da ida> --so-volta <só-ida da volta> --taxas desconhecida --programa <programa> --pax <número de passageiros>`.
 
+## Pontos do banco: quantos transferir e se valem
+
+Quem tem os pontos na Livelo ou na Esfera não paga a emissão em milhas do programa, paga em pontos do banco, e a proporção muda a conta: 1.000 Avios da Qatar custam 3.000 pontos Livelo. A régua do programa não sabe disso, então a emissão pode passar da régua de Avios e ainda assim ser troca ruim pra quem vai transferir.
+
+pontos a transferir = milhas da emissão × pontos por milha, arredondado pra cima, ou o mínimo de transferência do banco, se for maior
+rende por 1.000 pontos do banco = (dinheiro que a emissão evita − taxas) ÷ pontos a transferir × 1.000
+
+Comando: `python3 scripts/milheiro.py --banco <banco> --proporcao <pontos por milha> --milhas <milhas do grupo> --programa <programa> --saldo <pontos no banco> --cash <preço> --taxas <taxas>`. A comparação é contra o que custa repor 1.000 pontos do banco: a régua que a pessoa gravou pro banco (`--gravar regua Livelo <valor>`); sem ela, o preço de referência da tabela do fim. Acima desse valor, transferir compensa; igual ou abaixo, o padrão é pagar em dinheiro e guardar os pontos. Exemplo com números inventados: 45.000 Avios a 3 por 1 são 135.000 pontos; contra R$ 2.700 em dinheiro, cada 1.000 pontos rendem R$ 20, abaixo de R$ 30: dinheiro. O mínimo pesa em voo barato: 6.000 milhas da Smiles a partir da Esfera, que só transfere de 30.000 pontos pra cima, gastam os 30.000, e as 24.000 que sobram só valem pra quem já tem uso pra elas. O script lê o mínimo da tabela de `references/fatos-programas.md`, e `--minimo <pontos>` troca pelo do app. Com `--taxas desconhecida`, o script diz até que taxa a troca ainda compensa. Bônus que a pessoa viu no app entra com `--bonus <percentual>`.
+
+É também o jeito de comparar programas pra quem tem ponto no banco: todas as opções na mesma moeda, que é o ponto do banco.
+
+Passagem vendida na loja do próprio banco (o programa `livelo` no seats.aero) é paga em pontos dele, sem transferência: o banco vai também em `--programa`, e `--proporcao` fica de fora.
+
+Emissão sem preço em milhas: `--equilibrio` com `--banco`, `--proporcao` e `--saldo` diz até quantas milhas compensa. O limite deixa de sair da régua do programa e sai do que 1.000 milhas custam em pontos do banco: a 3 por 1 e R$ 30 por 1.000 pontos, são R$ 90 por 1.000 milhas. Junto vem até onde o saldo chega, e vale o menor dos dois.
+
 ## Regra da moeda (programas não somam)
 
 Pontos de programas diferentes **não somam nem se comparam**. Cada programa é uma moeda com custo e poder de emissão próprios: comparar o milheiro de um programa com o de outro não diz nada, porque as moedas e as entregas são diferentes. Comparação entre programas só existe numa forma: **o custo total em dinheiro da mesma viagem** (milhas × valor da régua + taxas, mesma rota/cabine/datas). Saldos de programas distintos listam-se separados; total, se precisar, em reais.
@@ -87,7 +102,7 @@ Não edite esta tabela: a atualização da skill substitui este arquivo. O `(mé
 
 Última atualização da régua (DD/MM/AAAA): 08/11/2026
 
-Essa é a data das médias. Passados 90 dias dela, o resultado que usa média sai com `[RECONFIRMAR]` e pede pra ver se há versão nova da skill. O valor da pessoa segue a data do arquivo dela, com a mesma regra dos 90 dias: preço de milha muda rápido. O script entende `iberia`, `british` e `qatar` como Avios, `flyingblue` como Flying Blue, `copa` como Connectmiles e `tap` como Miles & Go.
+Essa é a data das médias. Passados 90 dias dela, o resultado que usa média sai com `[RECONFIRMAR]` e pede pra ver se há versão nova da skill. O valor da pessoa segue a data do arquivo dela, com a mesma regra dos 90 dias: preço de milha muda rápido. O script entende `iberia`, `british`, `qatar` e `finnair` como Avios, `flyingblue` como Flying Blue, `copa` como Connectmiles e `tap` como Miles & Go.
 
 ## Médias de referência: preço
 

@@ -30,13 +30,13 @@ O passo a passo completo, do zero, está no [guia](skills/viagem-br/README.md): 
 
 ## O que vem no plugin
 
-- **A skill `viagem-br`.** O método de pesquisa, o catálogo de armadilhas das fontes, a conta do milheiro e a sua régua, que é o valor máximo que você aceita pagar por 1.000 milhas de cada programa.
+- **A skill `viagem-br`.** O método de pesquisa, o catálogo de armadilhas das fontes, a conta do milheiro, quantos pontos da Livelo ou da Esfera transferir e a sua régua, que é o valor máximo que você aceita pagar por 1.000 milhas de cada programa.
 - **A ligação com o seats.aero** (`https://seats.aero/mcp`), que mostra o preço em milhas. Sem login é grátis e enxerga só os próximos 60 dias. Com plano Pro em seu nome, o login é `claude mcp login plugin:viagem-br:seats-aero`, no Terminal.
 - **O instalador do Google Flights**, que mostra o preço em dinheiro. Ele baixa o servidor [google-flights-mcp](https://github.com/andreacappelletti97/google-flights-mcp) numa versão fixa, compila em `~/mcp/google-flights-mcp` e liga no Claude Code. Não pede senha de administrador e não apaga pasta.
 
 ## Antes de confiar
 
-A skill só pesquisa e faz a conta: não compra, não emite e não transfere pontos. O dado de milhas é uma foto de horas ou dias atrás, o seats.aero esconde emissão com preço muito alto, o programa LATAM Pass não está nele e o Google Flights pode parar sem aviso. Os limites estão todos no [guia](skills/viagem-br/README.md), na seção "Limites".
+A skill só pesquisa e faz a conta: não compra, não emite e não transfere pontos. O dado de milhas é uma foto de horas ou dias atrás, o seats.aero esconde emissão com preço muito alto e só acompanha uma parte das rotas da LATAM Pass, e o Google Flights pode parar sem aviso. Os limites estão todos no [guia](skills/viagem-br/README.md), na seção "Limites".
 
 Testada no Mac. No Windows nada foi testado.
 

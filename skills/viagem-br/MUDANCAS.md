@@ -2,6 +2,15 @@
 
 A versão mais nova fica no topo. A versão disponível pra baixar aparece no começo do guia de instalação.
 
+## 1.7.0 (24/12/2026)
+
+- A LATAM Pass entra na pesquisa. O seats.aero passou a acompanhar uma parte das rotas dela, e a skill ainda dizia que não. Em voo dentro do Brasil ela é buscada junto com Smiles e Azul. Rota que o seats.aero não acompanha sai marcada, e em voo operado pela Delta a skill avisa que a central da LATAM pode ter preço menor que o do site.
+- Pontos na Livelo ou na Esfera: a skill diz quantos transferir, se cabem no seu saldo e quanto cada 1.000 pontos rendem naquela passagem. O mínimo de transferência do banco entra na conta: na Esfera, uma passagem de 6 mil milhas da Smiles gasta 30 mil pontos. Quem decide passa a ser essa conta: uma emissão boa na régua do programa pode ser troca ruim pra quem paga 3 pontos por milha. Passagem vendida na loja da própria Livelo entra na mesma conta, sem transferência. Quando o preço em milhas não aparece, o limite de até quantas milhas compensa também sai pelo custo do ponto do banco.
+- Antes de mandar transferir, ela confere o que trava: mínimo e prazo do banco, conta que você ainda não tem e espera pra emitir pra outra pessoa. Se não dá tempo até a viagem, a emissão sai do veredito.
+- Voo da LATAM com Avios: pela Qatar, que aparece no seats.aero, e pela Finnair, com a tabela fixa dela. A da Finnair sai como pista, porque só se emite no chat ou por telefone.
+- Aviso de tarifa em milhas sem mala despachada: Flying Blue em voo da Air France e da KLM, Smiles na Gol e LATAM Pass.
+- A ponte de terminal encerra direito o servidor que ela abriu, inclusive quando ele demora e precisa ser encerrado à força.
+
 ## 1.6.3 (11/11/2026)
 
 - Correção no texto sobre atualizar pelo plugin. A 1.6.2 dizia que `claude plugin update viagem-br@viagem-br` sozinho não atualiza. Ele atualiza, porque também busca no GitHub qual é a versão mais nova, menos quando essa busca foi feita poucos minutos antes. Os dois comandos continuam sendo o jeito recomendado: com o primeiro antes, a versão nova sempre aparece.
