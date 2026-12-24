@@ -2,6 +2,16 @@
 
 A versão mais nova fica no topo. A versão disponível pra baixar aparece no começo do guia de instalação.
 
+## 1.7.1 (24/12/2026)
+
+- Ida e volta com pontos da Livelo ou da Esfera: a skill passa a comparar a viagem inteira. Ela soma o custo dos quatro jeitos (tudo em dinheiro, só a ida em milhas, só a volta, os dois) e fica com o mais barato que cabe no seu saldo. A volta pode sair por outro programa. A 1.7.0 decidia um sentido por vez, e podia mandar pagar em dinheiro uma viagem que saía mais barata em milhas.
+- Entre duas emissões vale o custo total: os pontos, pelo que custam, mais as taxas. A 1.7.0 comparava só os pontos, e uma passagem com taxa alta podia ganhar sem ser a mais barata.
+- Programa pra onde o banco não transfere, como a Qatar na Esfera, sai sem conta. A 1.7.0 fazia a conta e avisava pra ver no app se a transferência existia.
+- Quem já tem parte das milhas no programa também ganha veredito. A 1.7.0 só dizia quantos pontos faltavam.
+- A busca de milhas pede assento pra todos os passageiros. Antes, o menor preço podia ter um lugar só.
+- Com login no seats.aero, o preço da Smiles pode vir com o desconto do clube. A skill passa a usar o preço cheio pra quem não assina.
+- O conferidor da resposta reconhece mais jeitos de mandar transferir os pontos, e cobra o aviso do que conferir antes.
+
 ## 1.7.0 (24/12/2026)
 
 - A LATAM Pass entra na pesquisa. O seats.aero passou a acompanhar uma parte das rotas dela, e a skill ainda dizia que não. Em voo dentro do Brasil ela é buscada junto com Smiles e Azul. Rota que o seats.aero não acompanha sai marcada, e em voo operado pela Delta a skill avisa que a central da LATAM pode ter preço menor que o do site.

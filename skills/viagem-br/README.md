@@ -12,7 +12,7 @@ Skill é um pacote de instruções que ensina o Claude a fazer uma tarefa sempre
 - As datas mais baratas da rota, as conexões e o risco de cada uma.
 - A conta do milheiro de cada emissão: (preço em dinheiro − taxas) ÷ milhas × 1.000. Milheiro é quanto cada 1.000 milhas estão valendo naquela passagem.
 - A comparação com a sua régua, que é o valor máximo que você aceita pagar por 1.000 milhas de cada programa.
-- Com os pontos na Livelo ou na Esfera: quantos transferir, se cabem no seu saldo, se valem mais que o dinheiro e o que conferir antes, porque ponto transferido não volta.
+- Com os pontos na Livelo ou na Esfera: quantos transferir, se cabem no seu saldo, se valem mais que o dinheiro e o que conferir antes, porque ponto transferido não volta. Em ida e volta, ela compara a viagem inteira: tudo em dinheiro, só a ida em milhas, só a volta ou os dois.
 - Avisos do que você precisa conferir. Quando um dado não veio, ela escreve que não veio.
 
 ## Limites (leia antes de confiar)

@@ -34,22 +34,43 @@ _FRASE_RE = re.compile(r"[.:;!?](?!\d)|\n\s*\n|\n\s*(?:[-*>|]|\d+\.)\s|^#.*$|\s(
 _ORACAO_RE = re.compile(r",(?!\d)|\se\s", re.IGNORECASE)
 # Falar em transferir conta como ordem, com o que se transfere quando o verbo também descreve
 # ("a Livelo transfere pra Qatar", "transferindo, nada cabe").
-_O_QUE = r"(?:os?|seus|tudo|d[ao]s?|\d[\d.]*)\b"
+_O_QUE = r"(?:os?|seus|tudo|d[ao]s?|pontos|\d[\d.]*)\b"
 _TRANSFERE_RE = re.compile(
     r"\btransf(?:ira|iram|erir|eri-l[oa]s?)\b|\beu\s+transferiria\b"
     rf"|\btransfer(?:em?|indo)\s+{_O_QUE}"
     r"|\b(?:faça|fazer|peça|pedir)\s+(?:a|uma)\s+transferência\b"
-    r"|\b(?:mande|envie|passe|mova)\s+(?:(?:os|seus|mil|\d[\d.]*)\s+)*pontos\b", re.IGNORECASE)
-# "você transfere", "aí transfere": de resto, quem transfere é o banco
+    r"|\btransferência\s+d(?:e|os)\s+\d[\d.]*"
+    r"|\b(?:mand(?:e|a|ar)|envi(?:e|a|ar)|pass(?:e|a|ar)|mov(?:a|e|er)|convert(?:a|e|er)|lev(?:e|a|ar)|jog(?:ue|a|ar))"
+    r"\s+(?:(?:os|seus|mil|\d[\d.]*)\s+)*pontos\b", re.IGNORECASE)
+# "o prazo para transferir", "guarde pra transferir com bônus": só manda quem diz quanto ("pra transferir 54.000")
+_PARA_RE = re.compile(r"\b(?:para|pra)\s+$", re.IGNORECASE)
+_QUANTO_RE = re.compile(r"\s+(?:os?|seus|tudo|\d[\d.]*)\b", re.IGNORECASE)
+# "você transfere", "aí transfere", "manda os pontos": de resto, quem transfere é o banco
+_DESCREVE_RE = re.compile(r"(?:transferem?|manda|envia|passa|move|converte|leva|joga)\b", re.IGNORECASE)
 _QUEM_LE_RE = re.compile(r"\s*(?:(?:só|então|aí|depois|primeiro|hoje|agora|por isso|vocês?)\s+)*", re.IGNORECASE)
 # O que desfaz a ordem: a negação antes dela, na mesma oração ("se não quiser pagar transfira" e "não deixe de
 # transferir" não negam), ou o veredito contra depois do infinitivo ("transferir renderia menos").
 _NEGA_RE = re.compile(r"(?<!\bse\s)(?<!\bcaso\s)(?<!\bquem\s)\bnão\b(?!\s+(?:se\s+)?(?:deixe|esqueça)\b)"
                       r"|\b(?:nem|nunca|jamais|evite|nada|nenhum\w*)\b"
                       r"|\bsem\s+(?:precisar\s+|ter\s+(?:que|de)\s+)?$|\b(?:em vez de|ao invés de|do que)\s+$"
-                      r"|\b(?:valeria|compensaria)\s+(?:a\s+pena\s+)?$", re.IGNORECASE)
-_CONTRA_RE = re.compile(r"\bnão\s+(?:vale|compensa|rende|cabe|dá|faz|fecha|adianta)\b|\brende\w*\s+menos\b"
-                        r"|\bmais\s+caro\b|\bcusta\w*\s+mais\b|[aei]riam?\b", re.IGNORECASE)
+                      r"|\b(?:valeria|compensaria)\s+(?:a\s+pena\s+)?$"
+                      r"|\besper\w+\s+(?:um\s+|o\s+|por\s+)?bônus\s+antes\s+de\s+$", re.IGNORECASE)
+# "só vale transferir se aparecer bônus" (com "se a taxa ficar abaixo de R$ 455" é ordem com condição)
+_SEM_BONUS_RE = re.compile(r"\s+(?:\S+\s+){0,4}?se\s+(?:aparecer|houver|tiver|vier|surgir)\s+(?:um\s+)?bônus\b",
+                           re.IGNORECASE)
+_CONTRA_RE = re.compile(
+    r"\bnão\s+(?:vale|compensa|rende|cabe|dá|faz|fecha|adianta|é\s+o\s+caso)\b(?!\s+menos)|\bdá\s+prejuízo\b"
+    r"|\bsó\s+(?:vale|compensa|faz\s+sentido)\s+com\s+(?:um\s+)?bônus\b"
+    r"|(?<!não )\b(?:rendem?\s+(?:\S+\s+){0,3}?menos|custam?\s+(?:\S+\s+){0,3}?mais"
+    r"|(?:sai|saem|ficam?|é|são|está)\s+(?:\S+\s+){0,3}?(?:mais\s+caro|pior|mau\s+negócio|desperdício|descartad[oa]))\b"
+    # condicional, em lista fechada: "Iberia", "parceria" e "Maria" terminam igual
+    r"|\b(?:se|sai|fica|rende|custa|vale|compensa|da|fa|perde|passa|gasta|pedi|falta)riam?\b", re.IGNORECASE)
+# De quem é esse veredito: "que ficaria mais barato" e "o dinheiro sairia mais caro" falam de outra coisa. Depois de
+# uma vírgula, continua na transferência só o que volta direto no verbo ou passa por "nesse caso", "com essa taxa"
+_OUTRO_ASSUNTO_RE = re.compile(r"\bque\s*$|\bdinheiro\b|\se\s+(?:o|a|os|as)\s", re.IGNORECASE)
+_MESMO_ASSUNTO_RE = re.compile(r"\s*(?:(?:hoje|agora|aqui|assim|aí|ness[ea]s?|nest[ea]s?|com|sem|por|pra|para)\s.*)?",
+                               re.IGNORECASE)
+_ARTIGO_RE = re.compile(r"\s*(?:a|essa|esta|uma)\s+", re.IGNORECASE)
 _ANTES_DE_TRANSFERIR_RE = re.compile(r"^\s*>>\s*(?:\*\*)?antes de transferir", re.IGNORECASE | re.MULTILINE)
 
 
@@ -62,15 +83,28 @@ def _secao(texto: str, nome: str) -> str:
     return texto[ini.start():fim.start() if fim else len(texto)]
 
 
+def _descarta(depois: str) -> bool:
+    """O que vem depois do infinitivo é veredito contra a transferência?"""
+    for i, oracao in enumerate(re.split(r",(?!\d)", depois)):
+        contra = _CONTRA_RE.search(oracao)
+        antes = oracao[:contra.start()] if contra else ""
+        if contra and not _OUTRO_ASSUNTO_RE.search(antes) and (i == 0 or _MESMO_ASSUNTO_RE.fullmatch(antes)):
+            return True
+    return False
+
+
 def _manda_transferir(texto: str) -> bool:
     """Alguma frase manda transferir pontos?"""
     for frase in _FRASE_RE.split(texto.replace("**", "")):
+        frase = " ".join(frase.split())
         for m in _TRANSFERE_RE.finditer(frase):
             antes = _ORACAO_RE.split(frase[:m.start()])[-1]
             verbo, abre = m.group().lower(), _QUEM_LE_RE.fullmatch(antes) is not None
-            descreve = verbo.startswith("transfere") and not abre
-            contra = verbo == "transferir" and abre and _CONTRA_RE.search(frase[m.end():])
-            if not (_NEGA_RE.search(antes) or descreve or contra):
+            depois = frase[m.end():]
+            descreve = (_DESCREVE_RE.match(verbo) and not abre
+                        or verbo == "transferir" and _PARA_RE.search(antes) and not _QUANTO_RE.match(depois))
+            sujeito = verbo == "transferir" and abre or verbo.startswith("transferê") and _ARTIGO_RE.fullmatch(antes)
+            if not (_NEGA_RE.search(antes) or _SEM_BONUS_RE.match(depois) or descreve or sujeito and _descarta(depois)):
                 return True
     return False
 
@@ -136,7 +170,7 @@ def auditar(texto: str, recorte: bool = False) -> list[str]:
     if (avisos is not None and _manda_transferir(_secao(texto, "VEREDITO") + _secao(texto, "PRÓXIMOS PASSOS"))
             and not _ANTES_DE_TRANSFERIR_RE.search(avisos)):
         viol.append("manda transferir pontos sem a linha '>> Antes de transferir:' nos AVISOS "
-                    "(proporção, prazo e regra da conta; Passo 7C)")
+                    "(pontos e proporção com a fonte, prazo do crédito, trava da conta e assento; Passo 7C)")
 
     # (8) chave de API exposta: nunca entra em arquivo nem em resposta
     if _CHAVE_RE.search(texto):

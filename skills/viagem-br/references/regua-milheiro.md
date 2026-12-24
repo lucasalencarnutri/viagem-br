@@ -13,7 +13,7 @@ milheiro da emissão = (preço cash − taxas de emissão) ÷ milhas × 1.000
 
 ## Régua de veredito
 
-Compare o milheiro da emissão com o valor da sua régua para o programa que emite:
+Compare o milheiro da emissão com o valor da sua régua para o programa que emite. Com os pontos ainda no banco (Livelo, Esfera), quem decide é outra conta: seção Pontos do banco.
 
 - **Milheiro da emissão ACIMA do valor da régua:** as milhas valem mais nesta emissão do que custam para repor. Favorável a emitir com milhas que você já tem; comprar pontos para emitir também é razoável. Exemplo com números inventados: milheiro de R$ 50 contra régua de R$ 30. Neste caso, 100 mil milhas compradas por R$ 3.000, mais as taxas, cobrem um bilhete que custaria R$ 5.000 além das taxas.
 - **Milheiro da emissão IGUAL ou ABAIXO do valor da régua:** comprar pontos para esta emissão custa mais do que entrega. O padrão é pagar em dinheiro e preservar as milhas. Não recomendar compra de pontos; emitir milhas existentes é exceção, só com critério declarado (ex.: preservar caixa), nunca como "economia".
@@ -45,20 +45,28 @@ Abaixo desse número de pontos, a emissão passa da régua; nele ou acima, o pad
 
 Quem tem os pontos na Livelo ou na Esfera não paga a emissão em milhas do programa, paga em pontos do banco, e a proporção muda a conta: 1.000 Avios da Qatar custam 3.000 pontos Livelo. A régua do programa não sabe disso, então a emissão pode passar da régua de Avios e ainda assim ser troca ruim pra quem vai transferir.
 
-pontos a transferir = milhas da emissão × pontos por milha, arredondado pra cima, ou o mínimo de transferência do banco, se for maior
+pontos a transferir = milhas da emissão × pontos por milha ÷ (1 + bônus), arredondado pra cima, ou o mínimo de transferência do banco, se for maior
 rende por 1.000 pontos do banco = (dinheiro que a emissão evita − taxas) ÷ pontos a transferir × 1.000
 
-Comando: `python3 scripts/milheiro.py --banco <banco> --proporcao <pontos por milha> --milhas <milhas do grupo> --programa <programa> --saldo <pontos no banco> --cash <preço> --taxas <taxas>`. A comparação é contra o que custa repor 1.000 pontos do banco: a régua que a pessoa gravou pro banco (`--gravar regua Livelo <valor>`); sem ela, o preço de referência da tabela do fim. Acima desse valor, transferir compensa; igual ou abaixo, o padrão é pagar em dinheiro e guardar os pontos. Exemplo com números inventados: 45.000 Avios a 3 por 1 são 135.000 pontos; contra R$ 2.700 em dinheiro, cada 1.000 pontos rendem R$ 20, abaixo de R$ 30: dinheiro. O mínimo pesa em voo barato: 6.000 milhas da Smiles a partir da Esfera, que só transfere de 30.000 pontos pra cima, gastam os 30.000, e as 24.000 que sobram só valem pra quem já tem uso pra elas. O script lê o mínimo da tabela de `references/fatos-programas.md`, e `--minimo <pontos>` troca pelo do app. Com `--taxas desconhecida`, o script diz até que taxa a troca ainda compensa. Bônus que a pessoa viu no app entra com `--bonus <percentual>`.
+Comando: `python3 scripts/milheiro.py --banco <banco> --proporcao <pontos por milha> --milhas <milhas do grupo> --programa <programa> --saldo <pontos no banco> --cash <preço> --taxas <taxas>`. A comparação é contra o que custa repor 1.000 pontos do banco: a régua que a pessoa gravou pro banco (`--gravar regua Livelo <valor>`); sem ela, o preço de referência da tabela do fim. Acima desse valor, transferir compensa; igual ou abaixo, o padrão é pagar em dinheiro e guardar os pontos.
 
-É também o jeito de comparar programas pra quem tem ponto no banco: todas as opções na mesma moeda, que é o ponto do banco.
+Os exemplos usam números inventados e as médias de referência (Livelo R$ 30, Esfera R$ 35, Smiles R$ 16).
 
-Passagem vendida na loja do próprio banco (o programa `livelo` no seats.aero) é paga em pontos dele, sem transferência: o banco vai também em `--programa`, e `--proporcao` fica de fora.
-
-Emissão sem preço em milhas: `--equilibrio` com `--banco`, `--proporcao` e `--saldo` diz até quantas milhas compensa. O limite deixa de sair da régua do programa e sai do que 1.000 milhas custam em pontos do banco: a 3 por 1 e R$ 30 por 1.000 pontos, são R$ 90 por 1.000 milhas. Junto vem até onde o saldo chega, e vale o menor dos dois.
+- **Proporção alta:** 45.000 Avios a 3 por 1 são 135.000 pontos; contra R$ 2.700 em dinheiro, cada 1.000 pontos rendem R$ 20, abaixo de R$ 30: dinheiro.
+- **O mínimo pesa em voo barato:** 6.000 milhas da Smiles a partir da Esfera, que só transfere de 30.000 pontos pra cima, gastam os 30.000, e as 24.000 que sobram só valem pra quem já tem uso pra elas. O script lê o mínimo da tabela de `references/fatos-programas.md`, seção Antes de transferir, e `--minimo <pontos>` troca pelo do app.
+- **Ida e volta:** decidir um sentido por vez erra em três casos: com o mínimo de transferência, que no mesmo programa conta uma vez só; com saldo que só cobre um sentido; e com o só-ida quase no preço do ida e volta, comum em voo pra fora do Brasil. Com os três preços da viagem, `--milhas-ida`, `--taxas-ida`, `--milhas-volta` e `--taxas-volta`, o script soma o custo dos quatro jeitos (dinheiro, taxas e pontos pelo preço de referência) e fica com o mais barato que cabe no saldo. Volta por outro programa: `--programa-volta` e `--proporcao-volta`, e cada transferência paga o seu mínimo.
+  - Esfera pra Smiles, 40.000 milhas na ida e 6.000 na volta, R$ 2.500 a viagem e R$ 700 a volta sozinha: 46.000 pontos numa transferência só, e a volta custa 6.000 deles. Rodada à parte, ela pagaria 30.000 e pareceria ruim.
+  - Livelo, ida a 27.000 Avios da Qatar (R$ 400 de taxas) e volta a 40.000 milhas da Smiles (R$ 500), R$ 6.000 a viagem, R$ 5.000 e R$ 4.500 os só-ida: sozinhas, a ida rende R$ 13,58 por 1.000 pontos e a volta, R$ 12,50. Juntas, são 121.000 pontos e R$ 1.470 a menos que em dinheiro.
+- **Taxa desconhecida:** com `--taxas desconhecida`, o script diz até que taxa a troca ainda compensa.
+- **Bônus:** o que a pessoa viu no app entra com `--bonus <percentual>`. Mostrar os dois números, sem e com bônus.
+- **Parte das milhas já no programa:** as que a pessoa tem também valem dinheiro. Tirar do lado do dinheiro o valor delas (`--estimar`) e fazer a conta só do que falta transferir. Ex.: 60.000 milhas da Smiles contra R$ 1.500, com 50.000 já na conta: elas valem R$ 800, ficam R$ 700, e os 10.000 pontos Livelo que faltam rendem R$ 70 por 1.000. Contando as 60.000 como se viessem do banco, sairia R$ 25, abaixo dos R$ 30, e o veredito viria errado. Em ida e volta com um sentido só em milhas, o dinheiro que a emissão evita é a viagem menos o só-ida do outro sentido, e esse só-ida volta na hora de comparar. Ex.: ida de 20.000 milhas com R$ 60 de taxas, 5.000 delas já na conta, viagem a R$ 2.000 e volta sozinha a R$ 1.400. O Total do script dá R$ 510; com os R$ 80 das milhas e a volta, a viagem sai R$ 1.990.
+- **Comparar emissões:** todas na mesma moeda, que é o ponto do banco, e fica a de menor Total, o valor que o script dá somando os pontos, pelo que custam, e as taxas. Só os pontos enganam: 27.000 com R$ 600 de taxas saem R$ 1.410, e 30.000 com R$ 60 saem R$ 960.
+- **Loja do próprio banco** (o programa `livelo` no seats.aero): paga em pontos dele, sem transferência. O banco vai também em `--programa`, e `--proporcao` fica de fora.
+- **Emissão sem preço em milhas:** `--equilibrio` com `--banco`, `--proporcao` e `--saldo` diz até quantas milhas compensa. O limite deixa de sair da régua do programa e sai do que 1.000 milhas custam em pontos do banco: a 3 por 1 e R$ 30 por 1.000 pontos, são R$ 90 por 1.000 milhas. Junto vem até onde o saldo chega, e vale o menor dos dois.
 
 ## Regra da moeda (programas não somam)
 
-Pontos de programas diferentes **não somam nem se comparam**. Cada programa é uma moeda com custo e poder de emissão próprios: comparar o milheiro de um programa com o de outro não diz nada, porque as moedas e as entregas são diferentes. Comparação entre programas só existe numa forma: **o custo total em dinheiro da mesma viagem** (milhas × valor da régua + taxas, mesma rota/cabine/datas). Saldos de programas distintos listam-se separados; total, se precisar, em reais.
+Pontos de programas diferentes **não somam nem se comparam**. Cada programa é uma moeda com custo e poder de emissão próprios: comparar o milheiro de um programa com o de outro não diz nada, porque as moedas e as entregas são diferentes. Comparação entre programas só existe numa forma: **o custo total em dinheiro da mesma viagem** (milhas × valor da régua + taxas, mesma rota/cabine/datas). Saldos de programas distintos listam-se separados; total, se precisar, em reais. Com os pontos ainda no banco a moeda é uma só, o ponto dele, e as opções se comparam pelo Total da seção anterior.
 
 ## Regra de leitura
 
